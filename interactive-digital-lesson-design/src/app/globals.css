@@ -1,0 +1,33 @@
+@import "tailwindcss";
+
+html { scroll-behavior: smooth; }
+body { font-family: "Cairo", system-ui, sans-serif; }
+
+.pattern-bg {
+  background-image: radial-gradient(#0e7a5f22 1.2px, transparent 1.2px);
+  background-size: 22px 22px;
+}
+.pattern-dark {
+  background-image: radial-gradient(#ffffff14 1.2px, transparent 1.2px);
+  background-size: 24px 24px;
+}
+
+@keyframes floaty { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-8px) } }
+.animate-floaty { animation: floaty 3.2s ease-in-out infinite; }
+@keyframes popIn { from { opacity: 0; transform: scale(.92) translateY(10px) } to { opacity: 1; transform: scale(1) translateY(0) } }
+.animate-pop { animation: popIn .35s ease both; }
+@keyframes confettiFall { 0% { transform: translateY(-10vh) rotate(0) } 100% { transform: translateY(105vh) rotate(720deg) } }
+.confetti-piece { position: absolute; top: -4vh; animation: confettiFall linear forwards; border-radius: 2px; }
+@keyframes tickerMove { from { transform: translateX(-30%) } to { transform: translateX(60%) } }
+.animate-ticker { animation: tickerMove 18s linear infinite; }
+
+/* ===== الطباعة: تقارير الطلاب ===== */
+@media print {
+  body { background: #fff !important; }
+  .no-print, header, footer, nav { display: none !important; }
+  .print-area { display: block !important; box-shadow: none !important; border: none !important; width: 100% !important; }
+  .print-area table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .print-area th, .print-area td { border: 1px solid #94a3b8; padding: 6px 8px; text-align: right; }
+  .print-area h1, .print-area h2 { color: #064e3b; }
+  @page { margin: 12mm; }
+}
