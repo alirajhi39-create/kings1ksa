@@ -1,5 +1,6 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   BarChart3,
   Crown,
@@ -31,6 +32,13 @@ import {
   Sliders,
   Upload,
   Sparkles,
+  CheckCircle2,
+  ExternalLink,
+  RotateCcw,
+  Smartphone,
+  Copy,
+  Share2,
+  X,
 } from "lucide-react";
 import {
   BOARD_SECTIONS,
@@ -40,6 +48,7 @@ import {
 } from "@/lib/lesson-data";
 import {
   fmtDate,
+  isOnlineRecently,
   normalizeDigits,
   TEACHER_AUTH_KEY,
   TEACHER_PASSWORD,
@@ -93,18 +102,22 @@ interface RegisteredStudent {
   id: number;
   studentName: string;
   classSection: string;
+  currentActivity?: string;
+  deviceInfo?: string;
   lastLoginAt: string;
 }
 
-const ALL_ACTIVITIES = [
-  "activity1",
-  "fill-saud",
-  "activity2",
-  "fill-faisal",
-  "matching",
-  "timeline",
-  "final-quiz",
-  "exit",
+const LESSON_STATIONS: { id: string; short: string; title: string }[] = [
+  { id: "saud-read", short: "سعود", title: "قراءة إنجازات الملك سعود" },
+  { id: "activity1", short: "نشاط ١", title: "نشاط ١: الملك سعود" },
+  { id: "fill-saud", short: "فراغات ١", title: "أكمل الفراغات: الملك سعود" },
+  { id: "faisal-read", short: "فيصل", title: "قراءة إنجازات الملك فيصل" },
+  { id: "activity2", short: "نشاط ٢", title: "نشاط ٢: الملك فيصل" },
+  { id: "fill-faisal", short: "فراغات ٢", title: "أكمل الفراغات: الملك فيصل" },
+  { id: "matching", short: "مطابقة", title: "لعبة المطابقة: ملك وإنجاز" },
+  { id: "timeline", short: "خط زمني", title: "ترتيب الملوك على الخط الزمني" },
+  { id: "final-quiz", short: "تقويم", title: "التقويم الختامي" },
+  { id: "exit", short: "خروج", title: "بطاقة الخروج" },
 ];
 
 function gradeLabel(pct: number) {
@@ -125,8 +138,6 @@ export default function TeacherPage() {
 
   const [attempts, setAttempts] = useState<Attempt[]>([]);
   const [board, setBoard] = useState<Entry[]>([]);
-  const [allCompEntries, setAllCompEntries] = useState<Entry[]>([]);
-  const [showAllRounds, setShowAllRounds] = useState(false);
   const [notes, setNotes] = useState<VoiceNote[]>([]);
   const [controls, setControls] = useState<Controls | null>(null);
   const [registered, setRegistered] = useState<RegisteredStudent[]>([]);
@@ -135,8 +146,12 @@ export default function TeacherPage() {
   const [compClsFilter, setCompClsFilter] = useState<string>("الكل");
   const [search, setSearch] = useState("");
   const [msg, setMsg] = useState("");
+  const [compMsg, setCompMsg] = useState("");
+  const [busyControl, setBusyControl] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [printMode, setPrintMode] = useState<"all" | "competition">("all");
+  const [selectedStudentKey, setSelectedStudentKey] = useState<string | null>(null);
+  const [originUrl, setOriginUrl] = useState("");
 
   // نموذج التعليق الصوتي على الشرائح
   const [nSection, setNSection] = useState("intro");
@@ -148,8 +163,14 @@ export default function TeacherPage() {
   const chunksRef = useRef<Blob[]>([]);
 
   useEffect(() => {
+    setOriginUrl(window.location.origin);
+    const params = new URLSearchParams(window.location.search);
+    const keyParam = normalizeDigits(params.get("key") || "");
     const saved = window.localStorage.getItem(TEACHER_AUTH_KEY);
-    if (saved === TEACHER_PASSWORD) setUnlocked(true);
+    if (saved === TEACHER_PASSWORD || keyParam === TEACHER_PASSWORD) {
+      window.localStorage.setItem(TEACHER_AUTH_KEY, TEACHER_PASSWORD);
+      setUnlocked(true);
+    }
     setAuthChecked(true);
   }, []);
 
@@ -176,17 +197,15 @@ export default function TeacherPage() {
 
   const load = useCallback(async () => {
     try {
-      const [a, b, bAll, n, c, s] = await Promise.all([
+      const [a, b, n, c, s] = await Promise.all([
         fetch("/api/attempts", { cache: "no-store" }).then((r) => r.json()),
         fetch("/api/competition", { cache: "no-store" }).then((r) => r.json()),
-        fetch("/api/competition?all=1", { cache: "no-store" }).then((r) => r.json()),
         fetch("/api/voice-notes", { cache: "no-store" }).then((r) => r.json()),
         fetch("/api/controls", { cache: "no-store" }).then((r) => r.json()),
         fetch("/api/students/login", { cache: "no-store" }).then((r) => r.json()),
       ]);
       if (Array.isArray(a)) setAttempts(a);
       if (Array.isArray(b)) setBoard(b);
-      if (Array.isArray(bAll)) setAllCompEntries(bAll);
       if (Array.isArray(n)) setNotes(n);
       if (c) {
         setControls(c);
@@ -200,109 +219,225 @@ export default function TeacherPage() {
   useEffect(() => {
     if (!unlocked) return;
     void load();
-    const t = setInterval(load, 5000);
+    const t = setInterval(load, 3500);
     return () => clearInterval(t);
   }, [unlocked, load]);
 
-  const flash = (t: string) => {
+  const flash = (t: string, isComp = false) => {
     setMsg(t);
-    setTimeout(() => setMsg(""), 3500);
+    if (isComp) setCompMsg(t);
+    setTimeout(() => {
+      setMsg("");
+      if (isComp) setCompMsg("");
+    }, 4000);
   };
 
-  const updateControls = async (patch: Record<string, unknown>, customMsg?: string) => {
-    const r = await fetch("/api/controls", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    });
-    if (r.ok) {
-      setControls(await r.json());
-      flash(customMsg || "تم تطبيق التحكم فورًا على السبورة وأجهزة الطلاب");
-      void load();
+  const updateControls = async (
+    patch: Record<string, unknown>,
+    customMsg?: string,
+    isComp = false
+  ) => {
+    setBusyControl(true);
+    playClick();
+    try {
+      const r = await fetch("/api/controls", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      if (r.ok) {
+        const updated = await r.json();
+        setControls(updated);
+        playCorrect();
+        flash(
+          customMsg || "تم تطبيق التحكم فورًا على السبورة وأجهزة الطلاب",
+          isComp
+        );
+        await load();
+      } else {
+        playWrong();
+        flash("تعذر حفظ الإعداد — حاول مرة أخرى", isComp);
+      }
+    } catch {
+      playWrong();
+      flash("تعذر الاتصال بالخادم", isComp);
+    } finally {
+      setBusyControl(false);
     }
   };
 
   const triggerPrint = (mode: "all" | "competition") => {
+    playClick();
     setPrintMode(mode);
-    setTimeout(() => window.print(), 120);
+    setTimeout(() => window.print(), 150);
   };
 
+  const copyOrShareLink = async (path: string, title: string) => {
+    const fullUrl = `${originUrl || window.location.origin}${path}`;
+    try {
+      await navigator.clipboard.writeText(fullUrl);
+      flash(`تم نسخ ${title}: ${fullUrl}`);
+    } catch {}
+    if (typeof navigator !== "undefined" && "share" in navigator) {
+      try {
+        await navigator.share({ title, url: fullUrl });
+      } catch {}
+    }
+  };
+
+  // دمج جميع الطلاب: المسجلين في البوابة + من حلوا الأنشطة + المشاركين في المسابقة
   const students = useMemo(() => {
     const map = new Map<
       string,
       {
+        key: string;
         name: string;
         cls: string;
         attempts: number;
         pctSum: number;
         done: Set<string>;
+        stationScores: Record<string, { score: number; total: number }>;
         last: string;
         quizBest: number;
+        compBest: number | null;
+        currentActivity: string;
+        deviceInfo: string;
       }
     >();
+
+    // ١) الطلاب المسجلون عبر بوابة الدخول
+    for (const r of registered) {
+      const k = `${r.studentName.trim()}|${r.classSection.trim()}`;
+      if (!map.has(k)) {
+        map.set(k, {
+          key: k,
+          name: r.studentName.trim(),
+          cls: r.classSection.trim(),
+          attempts: 0,
+          pctSum: 0,
+          done: new Set<string>(),
+          stationScores: {},
+          last: r.lastLoginAt,
+          quizBest: 0,
+          compBest: null,
+          currentActivity: r.currentActivity || "دخل الدرس التفاعلي",
+          deviceInfo: r.deviceInfo || "متصفح ويب",
+        });
+      }
+    }
+
+    // ٢) محاولات الأنشطة والتقويمات في الدرس
     for (const a of attempts) {
-      const k = `${a.studentName}|${a.classSection}`;
+      const k = `${a.studentName.trim()}|${a.classSection.trim()}`;
       const cur = map.get(k) || {
-        name: a.studentName,
-        cls: a.classSection,
+        key: k,
+        name: a.studentName.trim(),
+        cls: a.classSection.trim(),
         attempts: 0,
         pctSum: 0,
         done: new Set<string>(),
+        stationScores: {},
         last: a.createdAt,
         quizBest: 0,
+        compBest: null,
+        currentActivity: `أنجز: ${a.activityTitle}`,
+        deviceInfo: "متصفح ويب",
       };
       cur.attempts++;
       cur.pctSum += a.total ? (a.score / a.total) * 100 : 0;
       cur.done.add(a.activityId);
-      if (new Date(a.createdAt) > new Date(cur.last)) cur.last = a.createdAt;
+      const prevSt = cur.stationScores[a.activityId];
+      if (!prevSt || a.score >= prevSt.score) {
+        cur.stationScores[a.activityId] = { score: a.score, total: a.total };
+      }
+      if (new Date(a.createdAt) > new Date(cur.last)) {
+        cur.last = a.createdAt;
+        if (!cur.currentActivity || cur.currentActivity === "دخل الدرس التفاعلي") {
+          cur.currentActivity = `أنجز: ${a.activityTitle} (${a.score}/${a.total})`;
+        }
+      }
       if (a.activityId === "final-quiz") cur.quizBest = Math.max(cur.quizBest, a.score);
       map.set(k, cur);
     }
+
+    // ٣) المشاركون في المسابقة
+    for (const c of board) {
+      const k = `${c.studentName.trim()}|${c.classSection.trim()}`;
+      const cur = map.get(k) || {
+        key: k,
+        name: c.studentName.trim(),
+        cls: c.classSection.trim(),
+        attempts: 0,
+        pctSum: 0,
+        done: new Set<string>(),
+        stationScores: {},
+        last: c.createdAt,
+        quizBest: 0,
+        compBest: null,
+        currentActivity: `في المسابقة (${c.score} نقطة)`,
+        deviceInfo: "جهاز ذكي",
+      };
+      cur.compBest = cur.compBest === null ? c.score : Math.max(cur.compBest, c.score);
+      if (new Date(c.createdAt) > new Date(cur.last)) cur.last = c.createdAt;
+      map.set(k, cur);
+    }
+
     return [...map.values()]
-      .map((s) => ({
-        ...s,
-        avg: s.attempts ? Math.round(s.pctSum / s.attempts) : 0,
-        completion: Math.round(
-          (ALL_ACTIVITIES.filter((x) => s.done.has(x)).length / ALL_ACTIVITIES.length) * 100
-        ),
-      }))
+      .map((s) => {
+        const stationDoneCount = LESSON_STATIONS.filter((st) =>
+          s.done.has(st.id)
+        ).length;
+        return {
+          ...s,
+          stationDoneCount,
+          online: isOnlineRecently(s.last, 5),
+          avg: s.attempts ? Math.round(s.pctSum / s.attempts) : 0,
+          completion: Math.round((stationDoneCount / LESSON_STATIONS.length) * 100),
+        };
+      })
       .filter(
         (s) =>
           (clsFilter === "الكل" || s.cls === clsFilter) &&
           (!search || s.name.includes(search))
       )
-      .sort((a, b) => b.completion - a.completion || b.avg - a.avg);
-  }, [attempts, clsFilter, search]);
+      .sort(
+        (a, b) =>
+          Number(b.online) - Number(a.online) ||
+          b.completion - a.completion ||
+          b.avg - a.avg ||
+          new Date(b.last).getTime() - new Date(a.last).getTime()
+      );
+  }, [registered, attempts, board, clsFilter, search]);
 
-  const activeCompSource = showAllRounds ? allCompEntries : board;
+  const selectedStudent = useMemo(
+    () => students.find((s) => s.key === selectedStudentKey) || null,
+    [students, selectedStudentKey]
+  );
+
   const filteredComp = useMemo(
     () =>
-      activeCompSource.filter(
+      board.filter(
         (e) =>
           (compClsFilter === "الكل" || e.classSection === compClsFilter) &&
           (!search || e.studentName.includes(search))
       ),
-    [activeCompSource, compClsFilter, search]
+    [board, compClsFilter, search]
   );
 
   const compStats = useMemo(() => {
-    const rowsA = activeCompSource.filter((e) => e.classSection === "سادس أ");
-    const rowsB = activeCompSource.filter((e) => e.classSection === "سادس ب");
-    const avgScore = activeCompSource.length
-      ? Math.round(
-          activeCompSource.reduce((s, e) => s + e.score, 0) / activeCompSource.length
-        )
+    const rowsA = board.filter((e) => e.classSection === "سادس أ");
+    const rowsB = board.filter((e) => e.classSection === "سادس ب");
+    const avgScore = board.length
+      ? Math.round(board.reduce((s, e) => s + e.score, 0) / board.length)
       : 0;
-    const avgAcc = activeCompSource.length
+    const avgAcc = board.length
       ? Math.round(
-          activeCompSource.reduce(
-            (s, e) => s + (e.total ? (e.correct / e.total) * 100 : 0),
-            0
-          ) / activeCompSource.length
+          board.reduce((s, e) => s + (e.total ? (e.correct / e.total) * 100 : 0), 0) /
+            board.length
         )
       : 0;
     return {
-      total: activeCompSource.length,
+      total: board.length,
       avgScore,
       avgAcc,
       topA: rowsA[0] || null,
@@ -310,7 +445,7 @@ export default function TeacherPage() {
       countA: rowsA.length,
       countB: rowsB.length,
     };
-  }, [activeCompSource]);
+  }, [board]);
 
   const filteredAttempts = useMemo(
     () =>
@@ -323,7 +458,6 @@ export default function TeacherPage() {
   );
 
   const stats = useMemo(() => {
-    const uniq = new Set(attempts.map((a) => `${a.studentName}|${a.classSection}`));
     const avg = attempts.length
       ? Math.round(
           attempts.reduce((s, a) => s + (a.total ? (a.score / a.total) * 100 : 0), 0) /
@@ -331,22 +465,22 @@ export default function TeacherPage() {
         )
       : 0;
     const perClass = CLASS_SECTIONS.map((c) => {
+      const classStudents = students.filter((st) => st.cls === c);
       const rows = attempts.filter((a) => a.classSection === c);
-      const us = new Set(rows.map((a) => a.studentName)).size;
       const av = rows.length
         ? Math.round(
             rows.reduce((s, a) => s + (a.total ? (a.score / a.total) * 100 : 0), 0) /
               rows.length
           )
         : 0;
-      const comp = activeCompSource.filter((b) => b.classSection === c).length;
-      return { c, students: us, attempts: rows.length, avg: av, comp };
+      const comp = board.filter((b) => b.classSection === c).length;
+      return { c, students: classStudents.length, attempts: rows.length, avg: av, comp };
     });
-    const actStats = ALL_ACTIVITIES.map((id) => {
-      const rows = attempts.filter((a) => a.activityId === id);
+    const actStats = LESSON_STATIONS.map((st) => {
+      const rows = attempts.filter((a) => a.activityId === st.id);
       return {
-        id,
-        title: rows[0]?.activityTitle || id,
+        id: st.id,
+        title: st.title,
         count: rows.length,
         avg: rows.length
           ? Math.round(
@@ -356,8 +490,8 @@ export default function TeacherPage() {
           : 0,
       };
     });
-    return { students: uniq.size, avg, perClass, actStats };
-  }, [attempts, activeCompSource]);
+    return { students: students.length, avg, perClass, actStats };
+  }, [students, attempts, board]);
 
   // التسجيل الصوتي للمعلم
   const startRec = async () => {
@@ -441,22 +575,25 @@ export default function TeacherPage() {
   };
 
   const deleteCompEntry = async (id: number) => {
+    playClick();
     await fetch(`/api/competition?id=${id}`, { method: "DELETE" });
-    flash("تم حذف النتيجة من المسابقة");
+    flash("تم حذف النتيجة من المسابقة", true);
     void load();
   };
 
   const seed = async () => {
+    playClick();
     await fetch("/api/seed", { method: "POST" });
-    flash("تمت إضافة بيانات تجريبية للدرس والمسابقة");
-    void load();
+    playCorrect();
+    flash("تم تحميل بيانات الطلاب والمسابقة التجريبية بنجاح!", true);
+    await load();
   };
 
   const clearAll = async () => {
     if (!confirm("حذف جميع محاولات الطلاب ونتائج المسابقة؟")) return;
     await fetch("/api/attempts", { method: "DELETE" });
-    await fetch("/api/competition?all=1", { method: "DELETE" });
-    flash("تم تصفير جميع البيانات");
+    await fetch("/api/competition", { method: "DELETE" });
+    flash("تم تصفير جميع البيانات", true);
     void load();
   };
 
@@ -466,6 +603,8 @@ export default function TeacherPage() {
   );
   const currentSlideId = BOARD_SECTIONS[currentBoardIdx]?.id || "intro";
   const currentSlideScript = SLIDE_VOICE_SCRIPTS[currentSlideId];
+  const compStatus = controls?.competitionStatus || "live";
+  const activeQIdx = controls?.competitionQuestionIndex || 0;
 
   const printClass = clsFilter === "الكل" ? "سادس أ وسادس ب" : clsFilter;
   const printCompClass = compClsFilter === "الكل" ? "سادس أ وسادس ب" : compClsFilter;
@@ -537,14 +676,18 @@ export default function TeacherPage() {
           </h1>
           <div className="flex flex-wrap gap-2">
             <button
-              onClick={load}
-              className="flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-black shadow"
+              onClick={() => {
+                playClick();
+                void load();
+                flash("تم تحديث بيانات الطلاب والمسابقة");
+              }}
+              className="flex items-center gap-1.5 rounded-full bg-white px-4 py-2 text-sm font-black shadow hover:bg-slate-50"
             >
-              <RefreshCw className="size-4" /> تحديث
+              <RefreshCw className="size-4" /> تحديث الآن
             </button>
             <button
               onClick={seed}
-              className="flex items-center gap-1.5 rounded-full bg-violet-600 px-4 py-2 text-sm font-black text-white shadow"
+              className="flex items-center gap-1.5 rounded-full bg-violet-600 px-4 py-2 text-sm font-black text-white shadow hover:bg-violet-500"
             >
               <DatabaseZap className="size-4" /> بيانات تجريبية
             </button>
@@ -562,7 +705,7 @@ export default function TeacherPage() {
             </button>
             <button
               onClick={clearAll}
-              className="flex items-center gap-1.5 rounded-full bg-rose-600 px-4 py-2 text-sm font-black text-white shadow"
+              className="flex items-center gap-1.5 rounded-full bg-rose-600 px-4 py-2 text-sm font-black text-white shadow hover:bg-rose-500"
             >
               <Trash2 className="size-4" /> تصفير
             </button>
@@ -575,229 +718,406 @@ export default function TeacherPage() {
           </div>
         </div>
 
+        {/* شريط تنقل سريع وأيقونات إحصائية تفاعلية */}
+        <div className="no-print mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {[
+            {
+              label: "متابعة تقدم الطلاب",
+              sub: "اضغط لعرض جدول تقدم كل طالب",
+              value: `${stats.students} طالب`,
+              icon: Users,
+              color: "bg-emerald-600",
+              href: "#students-progress-section",
+            },
+            {
+              label: "التحكم بالمسابقة ونتائجها",
+              sub: "اضغط لقيادة المسابقة ولوحة الشرف",
+              value: `${board.length} متسابق`,
+              icon: Trophy,
+              color: "bg-amber-500",
+              href: "#competition-control-section",
+            },
+            {
+              label: "الشرائح والتعليق الصوتي",
+              sub: "اضغط للتحكم بالشرائح والصوت",
+              value: `${BOARD_SECTIONS.length} شرائح`,
+              icon: MonitorPlay,
+              color: "bg-violet-600",
+              href: "#slides-voice-section",
+            },
+            {
+              label: "محاولات الأنشطة ومتوسط الأداء",
+              sub: "اضغط لعرض سجل المحاولات",
+              value: `${stats.avg}٪ (${attempts.length})`,
+              icon: BarChart3,
+              color: "bg-sky-600",
+              href: "#attempts-log-section",
+            },
+          ].map((s) => (
+            <a
+              key={s.label}
+              href={s.href}
+              onClick={playClick}
+              className="group rounded-3xl border-2 border-transparent bg-white p-4 shadow transition hover:-translate-y-0.5 hover:border-emerald-500 hover:shadow-lg"
+            >
+              <div className="flex items-center justify-between">
+                <span
+                  className={`grid size-11 place-items-center rounded-2xl text-white shadow ${s.color}`}
+                >
+                  <s.icon className="size-6" />
+                </span>
+                <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-black text-slate-600 group-hover:bg-emerald-100 group-hover:text-emerald-800">
+                  انتقال سريع ↙
+                </span>
+              </div>
+              <p className="mt-3 text-2xl font-black text-emerald-950">{s.value}</p>
+              <p className="text-sm font-black text-slate-700">{s.label}</p>
+              <p className="text-xs font-bold text-slate-400">{s.sub}</p>
+            </a>
+          ))}
+        </div>
+
         {msg && (
-          <p className="no-print animate-pop mt-3 rounded-2xl bg-emerald-700 p-3 text-center font-black text-white">
-            {msg}
+          <p className="no-print animate-pop mt-4 rounded-2xl bg-emerald-700 p-3.5 text-center font-black text-white shadow-lg">
+            ✅ {msg}
           </p>
         )}
 
-        {/* ١) التحكم في الشرائح والتعليق الصوتي عليها */}
-        <div className="no-print mt-5 rounded-3xl bg-emerald-950 p-5 text-white shadow-xl sm:p-6">
+        {/* شريط ربط الأجهزة السريع (للمعلم والطلاب من أي جوال أو تابلت أو حاسب) */}
+        <div className="no-print mt-4 rounded-3xl border-2 border-emerald-800/15 bg-gradient-to-l from-emerald-900 to-teal-900 p-4 text-white shadow-lg">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="flex items-center gap-2 text-xl font-black text-amber-300">
-                <MonitorPlay className="size-6" /> التحكم في الشرائح والتعليق الصوتي المباشر
-              </h2>
-              <p className="mt-0.5 text-sm font-bold text-emerald-200">
-                اختر الشريحة المعروضة على السبورة وتحكم بتشغيل أو إيقاف التعليق الصوتي عليها
-                فورًا
-              </p>
+            <div className="flex items-center gap-2.5">
+              <span className="grid size-10 place-items-center rounded-2xl bg-amber-400 text-amber-950">
+                <Smartphone className="size-6" />
+              </span>
+              <div>
+                <p className="text-sm font-black sm:text-base">
+                  مركز ربط الأجهزة المباشر (يعمل على أي جوال أو تابلت أو حاسب أو سبورة)
+                </p>
+                <p className="text-xs font-bold text-emerald-200">
+                  انسخ أو شارك الرابط لفتحه على جوالك أو أجهزة الطلاب — جميع البيانات تتزامن
+                  لحظيًا عبر السحابة
+                </p>
+              </div>
             </div>
             <div className="flex flex-wrap gap-2">
               <button
+                type="button"
                 onClick={() =>
-                  updateControls(
-                    {
-                      boardSection:
-                        BOARD_SECTIONS[
-                          (currentBoardIdx - 1 + BOARD_SECTIONS.length) %
-                            BOARD_SECTIONS.length
-                        ].id,
-                    },
-                    "تم الانتقال للشريحة السابقة"
+                  void copyOrShareLink("/competition", "رابط المسابقة الحية للطلاب")
+                }
+                className="flex items-center gap-1.5 rounded-xl bg-amber-400 px-3.5 py-2 text-xs font-black text-amber-950 shadow hover:bg-amber-300"
+              >
+                <Copy className="size-3.5" /> نسخ/مشاركة رابط المسابقة للطلاب
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void copyOrShareLink("/lesson", "رابط الدرس التفاعلي للطلاب")
+                }
+                className="flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-black text-white hover:bg-white/25"
+              >
+                <Share2 className="size-3.5" /> نسخ/مشاركة رابط الدرس للطلاب
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  void copyOrShareLink(
+                    `/teacher?key=${TEACHER_PASSWORD}`,
+                    "رابط لوحة المعلم المباشر لجوال المعلم"
                   )
                 }
-                className="flex items-center gap-1 rounded-xl bg-white/10 px-3.5 py-2 text-sm font-black hover:bg-white/20"
+                className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-3.5 py-2 text-xs font-black text-white shadow hover:bg-emerald-400"
               >
-                <ChevronRight className="size-4" /> الشريحة السابقة
+                <Smartphone className="size-3.5" /> رابط فتح لوحة المعلم من جوالك
               </button>
-              <button
-                onClick={() =>
-                  updateControls(
-                    {
-                      boardSection:
-                        BOARD_SECTIONS[(currentBoardIdx + 1) % BOARD_SECTIONS.length].id,
-                    },
-                    "تم الانتقال للشريحة التالية"
-                  )
-                }
-                className="flex items-center gap-1 rounded-xl bg-amber-400 px-3.5 py-2 text-sm font-black text-amber-950 hover:bg-amber-300"
-              >
-                الشريحة التالية <ChevronLeft className="size-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* أزرار الشرائح الثمان */}
-          <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-            {BOARD_SECTIONS.map((s) => {
-              const active = controls?.boardSection === s.id;
-              return (
-                <button
-                  key={s.id}
-                  onClick={() => {
-                    setNSection(s.id);
-                    void updateControls(
-                      { boardSection: s.id },
-                      `تم عرض «${s.label}» على السبورة`
-                    );
-                  }}
-                  className={`rounded-2xl p-3 text-right text-sm font-black transition ${
-                    active
-                      ? "bg-amber-400 text-amber-950 shadow-lg ring-2 ring-white"
-                      : "bg-white/10 text-white hover:bg-white/20"
-                  }`}
-                >
-                  {s.label}
-                </button>
-              );
-            })}
-          </div>
-
-          {/* شريط التحكم في التعليق الصوتي للشريحة الحالية */}
-          <div className="mt-4 rounded-2xl bg-white/10 p-4 ring-1 ring-white/15">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-black text-amber-300">
-                  🔊 {currentSlideScript?.title || "التعليق الصوتي للشريحة الحالية"}
-                </p>
-                <p className="mt-1 text-sm leading-6 text-emerald-100">
-                  {currentSlideScript?.text}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  onClick={() => {
-                    if (currentSlideScript) {
-                      speakArabic(`${currentSlideScript.title}. ${currentSlideScript.text}`);
-                    }
-                    void updateControls(
-                      {
-                        voiceCommand: "play",
-                        voiceCommandSection: currentSlideId,
-                      },
-                      "تم تشغيل التعليق الصوتي على الشريحة"
-                    );
-                  }}
-                  className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-black text-white shadow hover:bg-emerald-400"
-                >
-                  <Play className="size-4" /> تشغيل التعليق الصوتي للشريحة
-                </button>
-                <button
-                  onClick={() => {
-                    stopSpeaking();
-                    void updateControls(
-                      {
-                        voiceCommand: "stop",
-                        voiceCommandSection: currentSlideId,
-                      },
-                      "تم إيقاف التعليق الصوتي على الشريحة"
-                    );
-                  }}
-                  className="flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-black text-white shadow hover:bg-rose-500"
-                >
-                  <Square className="size-4" /> إيقاف الصوت
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-3">
-              <button
-                onClick={() =>
-                  controls &&
-                  updateControls({ soundEnabled: !controls.soundEnabled })
-                }
-                className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-black ${
-                  controls?.soundEnabled ? "bg-emerald-600" : "bg-rose-700"
-                }`}
-              >
-                {controls?.soundEnabled ? (
-                  <Volume2 className="size-4" />
-                ) : (
-                  <VolumeX className="size-4" />
-                )}
-                الأصوات التفاعلية لدى الطلاب: {controls?.soundEnabled ? "مفعّلة" : "صامتة"}
-              </button>
-              <button
-                onClick={() =>
-                  controls &&
-                  updateControls({ slideVoiceAutoPlay: !controls.slideVoiceAutoPlay })
-                }
-                className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-black ${
-                  controls?.slideVoiceAutoPlay
-                    ? "bg-amber-400 text-amber-950"
-                    : "bg-white/10"
-                }`}
-              >
-                التشغيل التلقائي للتعليق عند تغيير الشريحة:{" "}
-                {controls?.slideVoiceAutoPlay ? "مفعّل" : "متوقف"}
-              </button>
-              <button
-                onClick={() =>
-                  controls &&
-                  updateControls({ slideVoiceShowBar: !controls.slideVoiceShowBar })
-                }
-                className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-black ${
-                  controls?.slideVoiceShowBar ? "bg-sky-600" : "bg-white/10"
-                }`}
-              >
-                شريط التعليق الصوتي على الشرائح:{" "}
-                {controls?.slideVoiceShowBar ? "ظاهر" : "مخفي"}
-              </button>
-            </div>
-          </div>
-
-          {/* الشعبة المتاحة وإعلان المعلم */}
-          <div className="mt-4 grid gap-3 lg:grid-cols-2">
-            <div className="rounded-2xl bg-white/5 p-3.5 ring-1 ring-white/10">
-              <p className="text-xs font-black text-emerald-200">
-                تحديد الشعبة النشطة عند دخول الطلاب (بدون رقم أكاديمي أو رمز):
-              </p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {["الكل", ...CLASS_SECTIONS].map((sec) => (
-                  <button
-                    key={sec}
-                    onClick={() =>
-                      updateControls(
-                        { activeClassSection: sec },
-                        `تم ضبط شعبة الدخول على: ${sec}`
-                      )
-                    }
-                    className={`rounded-xl px-3.5 py-2 text-xs font-black ${
-                      (controls?.activeClassSection || "الكل") === sec
-                        ? "bg-amber-400 text-amber-950"
-                        : "bg-white/10"
-                    }`}
-                  >
-                    {sec === "الكل" ? "الشعبتان معًا (سادس أ + سادس ب)" : `تخصيص لـ ${sec}`}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="rounded-2xl bg-white/5 p-3.5 ring-1 ring-white/10">
-              <p className="flex items-center gap-1.5 text-xs font-black text-emerald-200">
-                <Megaphone className="size-4" /> إعلان عاجل يظهر أعلى الدرس والسبورة:
-              </p>
-              <div className="mt-2 flex gap-2">
-                <input
-                  value={announcement}
-                  onChange={(e) => setAnnouncement(e.target.value)}
-                  placeholder="مثال: ركزوا على إنجازات الملك فيصل استعدادًا للمسابقة…"
-                  className="flex-1 rounded-xl bg-white/10 px-3 py-2 text-sm font-bold text-white placeholder:text-emerald-300/60 outline-none ring-1 ring-white/20"
-                />
-                <button
-                  onClick={() => updateControls({ announcement }, "تم نشر الإعلان")}
-                  className="rounded-xl bg-amber-400 px-4 text-sm font-black text-amber-950"
-                >
-                  نشر
-                </button>
-              </div>
             </div>
           </div>
         </div>
 
-        {/* ٢) التحكم الكامل في مسابقة الأجهزة + نتائج المسابقة التفصيلية */}
-        <div className="no-print mt-6 rounded-3xl border-2 border-amber-300 bg-white p-5 shadow-xl sm:p-6">
+        {/* ========================================================= */}
+        {/* القسم ١: متابعة تقدم الطلاب المباشر من أي جهاز */}
+        {/* ========================================================= */}
+        <section
+          id="students-progress-section"
+          className="no-print mt-6 scroll-mt-24 rounded-3xl border-2 border-emerald-200 bg-white p-5 shadow-xl sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+              <h2 className="flex items-center gap-2 text-xl font-black text-emerald-950 sm:text-2xl">
+                <Users className="size-7 text-emerald-700" /> متابعة تقدم الطلاب المباشر من
+                أي جهاز ({students.length} طالب)
+              </h2>
+              <p className="mt-0.5 text-sm font-bold text-slate-500">
+                يظهر هنا كل طالب وجهازه ونشاطه اللحظي الآن — اضغط على أي طالب لفتح بطاقة
+                متابعته التفصيلية
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {["الكل", ...CLASS_SECTIONS].map((c) => (
+                <button
+                  type="button"
+                  key={c}
+                  onClick={() => {
+                    setClsFilter(c);
+                    playClick();
+                  }}
+                  className={`rounded-full px-4 py-2 text-sm font-black shadow-sm ${
+                    clsFilter === c
+                      ? "bg-emerald-700 text-white"
+                      : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                  }`}
+                >
+                  {c === "الكل" ? "كل الشعب" : `شعبة ${c}`}
+                </button>
+              ))}
+              <div className="relative w-full sm:w-56">
+                <Search className="absolute right-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="ابحث باسم الطالب…"
+                  className="w-full rounded-full border-2 border-slate-200 bg-white py-1.5 pl-3 pr-9 text-sm font-bold outline-none focus:border-emerald-500"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[940px] text-right">
+              <thead className="bg-[#f7f4ec] text-xs font-black text-emerald-950">
+                <tr>
+                  <th className="p-3">م</th>
+                  <th className="p-3">الطالب والحالة</th>
+                  <th className="p-3">الشعبة والجهاز</th>
+                  <th className="p-3">ماذا يفعل الآن؟</th>
+                  <th className="p-3">المحطات المنجزة (١٠ محطات)</th>
+                  <th className="p-3">نسبة الإكمال</th>
+                  <th className="p-3">الأداء والتقويم</th>
+                  <th className="p-3">المسابقة</th>
+                  <th className="p-3">تفاصيل</th>
+                </tr>
+              </thead>
+              <tbody>
+                {students.map((s, idx) => (
+                  <tr
+                    key={s.key}
+                    onClick={() => {
+                      setSelectedStudentKey(s.key);
+                      playClick();
+                    }}
+                    className="cursor-pointer border-t transition hover:bg-emerald-50/70"
+                  >
+                    <td className="p-3 font-black text-slate-500">{idx + 1}</td>
+                    <td className="p-3">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`size-2.5 shrink-0 rounded-full ${
+                            s.online ? "animate-pulse bg-emerald-500" : "bg-slate-300"
+                          }`}
+                          title={s.online ? "نشط الآن" : "غير متصل حاليًا"}
+                        />
+                        <span className="font-black text-emerald-950">{s.name}</span>
+                      </div>
+                    </td>
+                    <td className="p-3">
+                      <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-black text-emerald-800">
+                        {s.cls}
+                      </span>
+                      <span className="mr-1.5 text-xs font-bold text-slate-500">
+                        {s.deviceInfo}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      <span className="inline-block max-w-48 truncate rounded-lg bg-amber-50 px-2.5 py-1 text-xs font-black text-amber-900">
+                        {s.currentActivity}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      <div className="flex flex-wrap gap-1">
+                        {LESSON_STATIONS.map((st) => {
+                          const isDone = s.done.has(st.id);
+                          return (
+                            <span
+                              key={st.id}
+                              title={st.title}
+                              className={`rounded-lg px-2 py-0.5 text-[11px] font-black ${
+                                isDone
+                                  ? "bg-emerald-600 text-white"
+                                  : "bg-slate-100 text-slate-400"
+                              }`}
+                            >
+                              {isDone ? "✓ " : ""}
+                              {st.short}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </td>
+                    <td className="p-3">
+                      <div className="flex items-center gap-2">
+                        <div className="h-3 w-20 overflow-hidden rounded-full bg-slate-100">
+                          <div
+                            className="h-full bg-emerald-500 transition-all"
+                            style={{ width: `${Math.max(6, s.completion)}%` }}
+                          />
+                        </div>
+                        <span className="text-sm font-black text-emerald-800">
+                          {s.completion}٪
+                        </span>
+                      </div>
+                    </td>
+                    <td className="p-3 text-xs font-black">
+                      <span className="text-emerald-700">
+                        {s.attempts > 0 ? `${s.avg}٪` : "—"}
+                      </span>
+                      {s.quizBest > 0 && (
+                        <span className="mr-1 rounded bg-rose-50 px-1.5 py-0.5 text-rose-700">
+                          تقويم: {s.quizBest}/١٠
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3 font-black text-amber-700">
+                      {s.compBest !== null ? `${s.compBest} نقطة` : "—"}
+                    </td>
+                    <td className="p-3">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedStudentKey(s.key);
+                          playClick();
+                        }}
+                        className="rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-black text-white shadow hover:bg-emerald-600"
+                      >
+                        متابعة 🔍
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+                {students.length === 0 && (
+                  <tr>
+                    <td colSpan={9} className="p-8 text-center">
+                      <p className="font-black text-slate-500">
+                        لا يوجد طلاب مطابقون للبحث حاليًا.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={seed}
+                        className="mt-3 inline-flex items-center gap-2 rounded-2xl bg-violet-600 px-5 py-2.5 text-sm font-black text-white shadow"
+                      >
+                        <DatabaseZap className="size-4" /> تحميل بيانات طلاب تجريبية الآن
+                      </button>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* نافذة متابعة الطالب التفصيلية (تعمل على جوال المعلم والحاسب) */}
+        {selectedStudent && (
+          <div
+            className="no-print fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/60 p-4 backdrop-blur-sm"
+            onClick={() => setSelectedStudentKey(null)}
+          >
+            <div
+              className="animate-pop max-h-[88vh] w-full max-w-2xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start justify-between gap-3 border-b pb-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-xl font-black text-emerald-950">
+                      بطاقة متابعة الطالب: {selectedStudent.name}
+                    </h3>
+                    <span className="rounded-full bg-emerald-100 px-3 py-0.5 text-xs font-black text-emerald-800">
+                      {selectedStudent.cls}
+                    </span>
+                    <span className="rounded-full bg-slate-100 px-3 py-0.5 text-xs font-bold text-slate-700">
+                      {selectedStudent.deviceInfo}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-sm font-bold text-amber-800">
+                    📡 النشاط الحالي: {selectedStudent.currentActivity} • آخر تواجد:{" "}
+                    {fmtDate(selectedStudent.last)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedStudentKey(null)}
+                  className="rounded-full bg-slate-100 p-2 hover:bg-slate-200"
+                >
+                  <X className="size-5" />
+                </button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-3 gap-2 text-center">
+                <div className="rounded-2xl bg-emerald-50 p-3">
+                  <p className="text-2xl font-black text-emerald-800">
+                    {selectedStudent.completion}٪
+                  </p>
+                  <p className="text-xs font-bold text-slate-600">إكمال محطات الدرس</p>
+                </div>
+                <div className="rounded-2xl bg-sky-50 p-3">
+                  <p className="text-2xl font-black text-sky-800">
+                    {selectedStudent.avg}٪
+                  </p>
+                  <p className="text-xs font-bold text-slate-600">متوسط دقة الأنشطة</p>
+                </div>
+                <div className="rounded-2xl bg-amber-50 p-3">
+                  <p className="text-2xl font-black text-amber-800">
+                    {selectedStudent.compBest ?? "—"}
+                  </p>
+                  <p className="text-xs font-bold text-slate-600">نقاط المسابقة الحية</p>
+                </div>
+              </div>
+
+              <h4 className="mt-5 font-black text-emerald-950">
+                تفصيل المحطات التعليمية العشر للطالب:
+              </h4>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                {LESSON_STATIONS.map((st) => {
+                  const done = selectedStudent.done.has(st.id);
+                  const sc = selectedStudent.stationScores[st.id];
+                  return (
+                    <div
+                      key={st.id}
+                      className={`flex items-center justify-between rounded-2xl border p-3 ${
+                        done
+                          ? "border-emerald-300 bg-emerald-50/70"
+                          : "border-slate-200 bg-slate-50"
+                      }`}
+                    >
+                      <span className="text-sm font-black text-emerald-950">
+                        {done ? "✅ " : "⏳ "}
+                        {st.title}
+                      </span>
+                      <span
+                        className={`rounded-full px-2.5 py-0.5 text-xs font-black ${
+                          done
+                            ? "bg-emerald-700 text-white"
+                            : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {sc ? `${sc.score}/${sc.total}` : done ? "مكتمل" : "لم يبدأ"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================= */}
+        {/* القسم ٢: التحكم الكامل في مسابقة الأجهزة + نتائج المسابقة */}
+        {/* ========================================================= */}
+        <section
+          id="competition-control-section"
+          className="no-print mt-6 scroll-mt-24 rounded-3xl border-2 border-amber-300 bg-white p-5 shadow-xl sm:p-6"
+        >
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
             <div className="flex items-center gap-3">
               <span className="grid size-12 place-items-center rounded-2xl bg-amber-500 text-white shadow">
@@ -809,33 +1129,58 @@ export default function TeacherPage() {
                 </h2>
                 <p className="text-sm font-bold text-slate-500">
                   الحالة الآن:{" "}
-                  <span className="font-black text-rose-600">
+                  <span className="rounded-full bg-amber-100 px-3 py-0.5 font-black text-amber-950">
                     {
                       {
-                        live: "🔴 مباشرة الآن على أجهزة الطلاب",
-                        paused: "⏸️ موقوفة مؤقتًا",
+                        live: "🔴 مباشرة ومفتوحة على أجهزة الطلاب",
+                        paused: "⏸️ موقوفة مؤقتًا بأمر المعلم",
                         ended: "🏁 منتهية (عرض الفائزين)",
                         closed: "🔒 مغلقة",
-                      }[controls?.competitionStatus || "closed"]
+                      }[compStatus]
                     }
                   </span>{" "}
-                  • عدد المشاركين: {activeCompSource.length}
+                  • المتسابقون: {board.length}
                 </p>
               </div>
             </div>
-            <button
-              onClick={() => triggerPrint("competition")}
-              className="flex items-center gap-2 rounded-2xl bg-amber-500 px-5 py-3 font-black text-amber-950 shadow hover:bg-amber-400"
-            >
-              <Printer className="size-5" /> طباعة تقرير المسابقة الرسمي
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <Link
+                href="/competition"
+                onClick={playClick}
+                className="flex items-center gap-1.5 rounded-2xl bg-emerald-700 px-4 py-2.5 text-sm font-black text-white shadow hover:bg-emerald-600"
+              >
+                <ExternalLink className="size-4" /> فتح شاشة المسابقة
+              </Link>
+              <Link
+                href="/board"
+                onClick={() => {
+                  void updateControls({ boardSection: "competition" }, undefined, true);
+                }}
+                className="flex items-center gap-1.5 rounded-2xl bg-slate-800 px-4 py-2.5 text-sm font-black text-white shadow hover:bg-slate-700"
+              >
+                <MonitorPlay className="size-4" /> عرض على السبورة
+              </Link>
+              <button
+                onClick={() => triggerPrint("competition")}
+                className="flex items-center gap-2 rounded-2xl bg-amber-500 px-4 py-2.5 text-sm font-black text-amber-950 shadow hover:bg-amber-400"
+              >
+                <Printer className="size-4" /> طباعة تقرير المسابقة 🏆
+              </button>
+            </div>
           </div>
 
-          {/* أزرار قيادة المسابقة */}
+          {compMsg && (
+            <div className="animate-pop mt-4 flex items-center justify-center gap-2 rounded-2xl bg-emerald-700 p-3 text-center font-black text-white shadow">
+              <CheckCircle2 className="size-5" /> {compMsg}
+            </div>
+          )}
+
+          {/* أزرار قيادة المسابقة الستة مع مؤشر الحالة النشطة */}
           <div className="mt-4 grid gap-4 lg:grid-cols-2">
             <div className="rounded-2xl bg-[#fbfaf7] p-4 ring-1 ring-slate-200">
               <p className="flex items-center gap-2 font-black text-emerald-950">
-                <Sliders className="size-5 text-amber-600" /> قيادة جولة المسابقة
+                <Sliders className="size-5 text-amber-600" /> أزرار قيادة حالة المسابقة
+                على أجهزة الطلاب
               </p>
               <label className="mt-3 block text-xs font-extrabold text-slate-600">
                 عنوان جولة المسابقة
@@ -847,84 +1192,130 @@ export default function TeacherPage() {
                   className="flex-1 rounded-xl border-2 border-slate-200 bg-white px-3 py-2 font-bold outline-none focus:border-amber-500"
                 />
                 <button
+                  type="button"
+                  disabled={busyControl}
                   onClick={() =>
                     updateControls(
                       { competitionTitle: compTitle },
-                      "تم تحديث عنوان المسابقة"
+                      `تم حفظ عنوان المسابقة: ${compTitle}`,
+                      true
                     )
                   }
-                  className="rounded-xl bg-slate-800 px-3 text-xs font-black text-white"
+                  className="rounded-xl bg-slate-800 px-4 text-xs font-black text-white hover:bg-slate-700"
                 >
                   حفظ العنوان
                 </button>
               </div>
 
-              <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <div className="mt-3 grid grid-cols-2 gap-2.5 sm:grid-cols-3">
                 <button
+                  type="button"
+                  disabled={busyControl}
+                  onClick={() =>
+                    updateControls(
+                      { openCompetitionWithoutReset: true, competitionTitle: compTitle },
+                      "تم فتح المسابقة الآن على أجهزة جميع الطلاب!",
+                      true
+                    )
+                  }
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-sm font-black text-white shadow transition ${
+                    compStatus === "live"
+                      ? "bg-emerald-600 ring-4 ring-emerald-300"
+                      : "bg-emerald-700 hover:bg-emerald-600"
+                  }`}
+                >
+                  <Play className="size-4" />{" "}
+                  {compStatus === "live" ? "✓ مفتوحة الآن" : "فتح المسابقة"}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyControl}
                   onClick={() =>
                     updateControls(
                       { startCompetition: true, competitionTitle: compTitle },
-                      "انطلقت جولة مسابقة جديدة على أجهزة الطلاب!"
+                      "بدأت جولة جديدة من السؤال الأول على أجهزة الطلاب!",
+                      true
                     )
                   }
-                  className="flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-3 text-sm font-black text-white shadow hover:bg-rose-500"
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-rose-600 py-3 text-sm font-black text-white shadow transition hover:bg-rose-500"
                 >
-                  <Play className="size-4" /> بدء جولة جديدة
+                  <RotateCcw className="size-4" /> بدء جولة جديدة
                 </button>
+
                 <button
-                  onClick={() =>
-                    updateControls(
-                      { openCompetitionWithoutReset: true },
-                      "تم فتح المسابقة على أجهزة الطلاب"
-                    )
-                  }
-                  className="flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 py-3 text-sm font-black text-white shadow hover:bg-emerald-500"
-                >
-                  <Play className="size-4" /> فتح الجولة الحالية
-                </button>
-                <button
+                  type="button"
+                  disabled={busyControl}
                   onClick={() =>
                     updateControls(
                       { pauseCompetition: true },
-                      "تم إيقاف المسابقة مؤقتًا على أجهزة الطلاب"
+                      "تم إيقاف المسابقة مؤقتًا على أجهزة الطلاب",
+                      true
                     )
                   }
-                  className="flex items-center justify-center gap-1.5 rounded-xl bg-amber-500 py-3 text-sm font-black text-amber-950 shadow hover:bg-amber-400"
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-sm font-black shadow transition ${
+                    compStatus === "paused"
+                      ? "bg-amber-500 text-amber-950 ring-4 ring-amber-300"
+                      : "bg-amber-400 text-amber-950 hover:bg-amber-300"
+                  }`}
                 >
-                  <Pause className="size-4" /> إيقاف مؤقت
+                  <Pause className="size-4" />{" "}
+                  {compStatus === "paused" ? "✓ موقوفة مؤقتًا" : "إيقاف مؤقت"}
                 </button>
+
                 <button
+                  type="button"
+                  disabled={busyControl}
                   onClick={() =>
                     updateControls(
                       { resumeCompetition: true },
-                      "تم استئناف المسابقة على أجهزة الطلاب"
+                      "تم استئناف المسابقة على أجهزة الطلاب",
+                      true
                     )
                   }
-                  className="flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 py-3 text-sm font-black text-white shadow hover:bg-teal-500"
+                  className="flex items-center justify-center gap-1.5 rounded-xl bg-teal-600 py-3 text-sm font-black text-white shadow transition hover:bg-teal-500"
                 >
                   <Play className="size-4" /> استئناف الجولة
                 </button>
+
                 <button
+                  type="button"
+                  disabled={busyControl}
                   onClick={() =>
                     updateControls(
                       { endCompetition: true },
-                      "تم إنهاء الجولة وإعلان النتائج النهائية"
+                      "تم إنهاء الجولة وإعلان الفائزين على السبورة",
+                      true
                     )
                   }
-                  className="flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 py-3 text-sm font-black text-white shadow hover:bg-indigo-500"
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-sm font-black text-white shadow transition ${
+                    compStatus === "ended"
+                      ? "bg-indigo-600 ring-4 ring-indigo-300"
+                      : "bg-indigo-700 hover:bg-indigo-600"
+                  }`}
                 >
-                  <Flag className="size-4" /> إنهاء وإعلان الفائزين
+                  <Flag className="size-4" />{" "}
+                  {compStatus === "ended" ? "✓ تم إعلان الفائزين" : "إنهاء وإعلان الفائزين"}
                 </button>
+
                 <button
+                  type="button"
+                  disabled={busyControl}
                   onClick={() =>
                     updateControls(
                       { closeCompetition: true },
-                      "تم إغلاق المسابقة"
+                      "تم إغلاق المسابقة على أجهزة الطلاب",
+                      true
                     )
                   }
-                  className="flex items-center justify-center gap-1.5 rounded-xl bg-slate-600 py-3 text-sm font-black text-white shadow hover:bg-slate-500"
+                  className={`flex items-center justify-center gap-1.5 rounded-xl py-3 text-sm font-black text-white shadow transition ${
+                    compStatus === "closed"
+                      ? "bg-slate-800 ring-4 ring-slate-400"
+                      : "bg-slate-600 hover:bg-slate-500"
+                  }`}
                 >
-                  <Lock className="size-4" /> إغلاق المسابقة
+                  <Lock className="size-4" />{" "}
+                  {compStatus === "closed" ? "✓ مغلقة الآن" : "إغلاق المسابقة"}
                 </button>
               </div>
             </div>
@@ -932,7 +1323,7 @@ export default function TeacherPage() {
             {/* إعدادات الأجهزة المتقدمة */}
             <div className="rounded-2xl bg-[#fbfaf7] p-4 ring-1 ring-slate-200">
               <p className="font-black text-emerald-950">
-                ⚙️ إعدادات أجهزة الطلاب في المسابقة
+                ⚙️ إعدادات أجهزة الطلاب وأسئلة المسابقة
               </p>
 
               {/* زمن السؤال */}
@@ -943,17 +1334,19 @@ export default function TeacherPage() {
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {[10, 15, 20, 30, 45].map((sec) => (
                     <button
+                      type="button"
                       key={sec}
                       onClick={() =>
                         updateControls(
                           { competitionTimePerQ: sec },
-                          `تم ضبط زمن السؤال على ${sec} ثانية`
+                          `تم ضبط زمن السؤال على ${sec} ثانية`,
+                          true
                         )
                       }
-                      className={`rounded-xl px-3 py-1.5 text-xs font-black ${
+                      className={`rounded-xl px-3 py-1.5 text-xs font-black transition ${
                         (controls?.competitionTimePerQ || 20) === sec
-                          ? "bg-amber-500 text-amber-950"
-                          : "bg-white ring-1 ring-slate-200"
+                          ? "bg-amber-500 text-amber-950 shadow ring-2 ring-amber-700"
+                          : "bg-white ring-1 ring-slate-200 hover:bg-amber-50"
                       }`}
                     >
                       {sec} ثانية
@@ -970,20 +1363,22 @@ export default function TeacherPage() {
                 <div className="mt-1 flex flex-wrap gap-1.5">
                   {["الكل", "سادس أ", "سادس ب"].map((cls) => (
                     <button
+                      type="button"
                       key={cls}
                       onClick={() =>
                         updateControls(
                           { competitionAllowedClass: cls },
-                          `تم تخصيص المسابقة لـ: ${cls}`
+                          `تم تخصيص المسابقة لـ: ${cls}`,
+                          true
                         )
                       }
-                      className={`rounded-xl px-3 py-1.5 text-xs font-black ${
+                      className={`rounded-xl px-3 py-1.5 text-xs font-black transition ${
                         (controls?.competitionAllowedClass || "الكل") === cls
-                          ? "bg-emerald-700 text-white"
-                          : "bg-white ring-1 ring-slate-200"
+                          ? "bg-emerald-700 text-white shadow ring-2 ring-emerald-900"
+                          : "bg-white ring-1 ring-slate-200 hover:bg-emerald-50"
                       }`}
                     >
-                      {cls === "الكل" ? "الكل (منافسة بين سادس أ وسادس ب)" : `${cls} فقط`}
+                      {cls === "الكل" ? "الكل (سادس أ + سادس ب)" : `${cls} فقط`}
                     </button>
                   ))}
                 </div>
@@ -996,41 +1391,52 @@ export default function TeacherPage() {
                 </span>
                 <div className="mt-1 flex flex-wrap gap-2">
                   <button
+                    type="button"
                     onClick={() =>
                       updateControls(
                         { competitionMode: "self" },
-                        "تم تفعيل وضع الانطلاق الحر على أجهزة الطلاب"
+                        "تم تفعيل وضع الانطلاق الذاتي لكل طالب",
+                        true
                       )
                     }
-                    className={`rounded-xl px-3 py-1.5 text-xs font-black ${
+                    className={`rounded-xl px-3 py-1.5 text-xs font-black transition ${
                       (controls?.competitionMode || "self") === "self"
-                        ? "bg-violet-600 text-white"
+                        ? "bg-violet-600 text-white shadow ring-2 ring-violet-900"
                         : "bg-white ring-1 ring-slate-200"
                     }`}
                   >
-                    انطلاق ذاتي لكل طالب
+                    ✓ انطلاق ذاتي لكل طالب
                   </button>
                   <button
+                    type="button"
                     onClick={() =>
                       updateControls(
                         { competitionMode: "teacher" },
-                        "تم تفعيل وضع تحكم المعلم سؤالاً بسؤال"
+                        "تم تفعيل وضع تحكم المعلم سؤالاً بسؤال",
+                        true
                       )
                     }
-                    className={`rounded-xl px-3 py-1.5 text-xs font-black ${
+                    className={`rounded-xl px-3 py-1.5 text-xs font-black transition ${
                       controls?.competitionMode === "teacher"
-                        ? "bg-violet-600 text-white"
+                        ? "bg-violet-600 text-white shadow ring-2 ring-violet-900"
                         : "bg-white ring-1 ring-slate-200"
                     }`}
                   >
                     تحكم المعلم سؤالاً بسؤال
                   </button>
                   <button
+                    type="button"
                     onClick={() =>
                       controls &&
-                      updateControls({
-                        competitionAllowRetake: !controls.competitionAllowRetake,
-                      })
+                      updateControls(
+                        {
+                          competitionAllowRetake: !controls.competitionAllowRetake,
+                        },
+                        controls.competitionAllowRetake
+                          ? "تم تحديد محاولة واحدة لكل طالب"
+                          : "تم السماح بإعادة المحاولة في المسابقة",
+                        true
+                      )
                     }
                     className={`rounded-xl px-3 py-1.5 text-xs font-black ${
                       controls?.competitionAllowRetake !== false
@@ -1039,42 +1445,85 @@ export default function TeacherPage() {
                     }`}
                   >
                     {controls?.competitionAllowRetake !== false
-                      ? "السماح بإعادة المحاولة: نعم"
-                      : "محاولة واحدة فقط لكل طالب"}
+                      ? "إعادة المحاولة: مسموحة"
+                      : "محاولة واحدة فقط"}
                   </button>
                 </div>
               </div>
 
-              {/* شريط التحكم بالسؤال عند تفعيل وضع المعلم سؤالاً بسؤال */}
-              {controls?.competitionMode === "teacher" && (
-                <div className="mt-3 rounded-xl bg-violet-50 p-3 ring-1 ring-violet-200">
-                  <p className="text-xs font-black text-violet-950">
-                    السؤال المعروض الآن على أجهزة جميع الطلاب: (
-                    {(controls.competitionQuestionIndex || 0) + 1}/8){" "}
-                    {COMPETITION_QUESTIONS[controls.competitionQuestionIndex || 0]?.question}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {COMPETITION_QUESTIONS.map((q, i) => (
-                      <button
-                        key={q.id}
-                        onClick={() =>
-                          updateControls(
-                            { competitionQuestionIndex: i },
-                            `تم نقل أجهزة الطلاب إلى السؤال ${i + 1}`
-                          )
-                        }
-                        className={`rounded-lg px-2.5 py-1 text-xs font-black ${
-                          (controls.competitionQuestionIndex || 0) === i
-                            ? "bg-violet-700 text-white"
-                            : "bg-white text-violet-900"
-                        }`}
-                      >
-                        س{i + 1}
-                      </button>
-                    ))}
+              {/* شريط أسئلة المسابقة الثمانية (ظاهر دائمًا ويتفاعل فورًا) */}
+              <div className="mt-3 rounded-xl bg-violet-50 p-3 ring-1 ring-violet-200">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-black text-violet-950">
+                    أسئلة المسابقة ({activeQIdx + 1}/8): اضغط أي سؤال لعرضه وإرساله لأجهزة
+                    الطلاب
+                  </span>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateControls(
+                          {
+                            competitionQuestionIndex:
+                              (activeQIdx - 1 + COMPETITION_QUESTIONS.length) %
+                              COMPETITION_QUESTIONS.length,
+                          },
+                          "تم الانتقال للسؤال السابق",
+                          true
+                        )
+                      }
+                      className="rounded-lg bg-white px-2 py-1 text-xs font-black text-violet-900 shadow-sm"
+                    >
+                      السابق
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateControls(
+                          {
+                            competitionQuestionIndex:
+                              (activeQIdx + 1) % COMPETITION_QUESTIONS.length,
+                          },
+                          "تم الانتقال للسؤال التالي",
+                          true
+                        )
+                      }
+                      className="rounded-lg bg-violet-700 px-2 py-1 text-xs font-black text-white shadow-sm"
+                    >
+                      التالي
+                    </button>
                   </div>
                 </div>
-              )}
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {COMPETITION_QUESTIONS.map((q, i) => (
+                    <button
+                      type="button"
+                      key={q.id}
+                      onClick={() =>
+                        updateControls(
+                          { competitionQuestionIndex: i },
+                          `تم اختيار السؤال ${i + 1}: ${q.question}`,
+                          true
+                        )
+                      }
+                      className={`rounded-lg px-3 py-1.5 text-xs font-black transition ${
+                        activeQIdx === i
+                          ? "bg-violet-700 text-white shadow ring-2 ring-violet-400"
+                          : "bg-white text-violet-900 hover:bg-violet-100"
+                      }`}
+                    >
+                      س{i + 1}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-2 rounded-lg bg-white p-2 text-xs font-bold text-emerald-950">
+                  📌 <strong>السؤال {activeQIdx + 1}:</strong>{" "}
+                  {COMPETITION_QUESTIONS[activeQIdx]?.question} —{" "}
+                  <span className="text-emerald-700">
+                    الإجابة الصحيحة: {COMPETITION_QUESTIONS[activeQIdx]?.correct}
+                  </span>
+                </p>
+              </div>
             </div>
           </div>
 
@@ -1127,8 +1576,12 @@ export default function TeacherPage() {
             <div className="flex flex-wrap gap-1.5">
               {["الكل", "سادس أ", "سادس ب"].map((c) => (
                 <button
+                  type="button"
                   key={c}
-                  onClick={() => setCompClsFilter(c)}
+                  onClick={() => {
+                    setCompClsFilter(c);
+                    playClick();
+                  }}
                   className={`rounded-full px-3.5 py-1.5 text-xs font-black ${
                     compClsFilter === c
                       ? "bg-amber-500 text-amber-950"
@@ -1138,29 +1591,29 @@ export default function TeacherPage() {
                   {c === "الكل" ? "كل الشعب" : `شعبة ${c}`}
                 </button>
               ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
               <button
-                onClick={() => setShowAllRounds(!showAllRounds)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-black ${
-                  showAllRounds
-                    ? "bg-violet-600 text-white"
-                    : "bg-slate-100 text-slate-700"
-                }`}
+                type="button"
+                onClick={seed}
+                className="rounded-full bg-violet-100 px-3.5 py-1.5 text-xs font-black text-violet-800 hover:bg-violet-200"
               >
-                {showAllRounds ? "يعرض: جميع الجولات" : "يعرض: الجولة الحالية فقط"}
+                + تحميل نتائج مسابقة تجريبية
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (confirm("هل تريد مسح جميع نتائج المسابقة الحالية؟")) {
+                    await fetch("/api/competition", { method: "DELETE" });
+                    flash("تم تصفير نتائج المسابقة", true);
+                    void load();
+                  }
+                }}
+                className="rounded-full bg-rose-50 px-3.5 py-1.5 text-xs font-black text-rose-700 hover:bg-rose-100"
+              >
+                تصفير نتائج المسابقة
               </button>
             </div>
-            <button
-              onClick={async () => {
-                if (confirm("تصفير نتائج الجولة الحالية من المسابقة؟")) {
-                  await fetch("/api/competition", { method: "DELETE" });
-                  flash("تم تصفير نتائج الجولة الحالية");
-                  void load();
-                }
-              }}
-              className="rounded-full bg-rose-50 px-3.5 py-1.5 text-xs font-black text-rose-700 hover:bg-rose-100"
-            >
-              تصفير نتائج الجولة الحالية
-            </button>
           </div>
 
           <div className="mt-3 overflow-x-auto rounded-2xl border border-slate-100">
@@ -1175,7 +1628,7 @@ export default function TeacherPage() {
                   <th className="p-3">النسبة والتقدير</th>
                   <th className="p-3">الزمن</th>
                   <th className="p-3">الوقت</th>
-                  <th className="p-3">إجراء</th>
+                  <th className="p-3">حذف</th>
                 </tr>
               </thead>
               <tbody>
@@ -1199,6 +1652,7 @@ export default function TeacherPage() {
                       <td className="p-3 text-xs text-slate-500">{fmtDate(e.createdAt)}</td>
                       <td className="p-3">
                         <button
+                          type="button"
                           onClick={() => deleteCompEntry(e.id)}
                           title="حذف النتيجة"
                           className="rounded-full bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100"
@@ -1212,17 +1666,247 @@ export default function TeacherPage() {
                 {filteredComp.length === 0 && (
                   <tr>
                     <td colSpan={9} className="p-6 text-center font-bold text-slate-400">
-                      لا توجد نتائج مسابقة مطابقة — اضغط «بدء جولة جديدة» ليبدأ الطلاب من
-                      أجهزتهم أو «بيانات تجريبية» للاستعراض.
+                      لا توجد نتائج مسابقة حتى الآن — اطلب من الطلاب الدخول لصفحة المسابقة
+                      أو اضغط «تحميل نتائج مسابقة تجريبية» للاستعراض.
                     </td>
                   </tr>
                 )}
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
 
-        {/* ٣) إدارة وإضافة التعليقات الصوتية على الشرائح */}
+        {/* ========================================================= */}
+        {/* القسم ٣: التحكم في الشرائح والتعليق الصوتي عليها */}
+        {/* ========================================================= */}
+        <section
+          id="slides-voice-section"
+          className="no-print mt-6 scroll-mt-24 rounded-3xl bg-emerald-950 p-5 text-white shadow-xl sm:p-6"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="flex items-center gap-2 text-xl font-black text-amber-300">
+                <MonitorPlay className="size-6" /> التحكم في الشرائح والتعليق الصوتي المباشر
+              </h2>
+              <p className="mt-0.5 text-sm font-bold text-emerald-200">
+                اختر الشريحة المعروضة على السبورة وتحكم بتشغيل أو إيقاف التعليق الصوتي عليها
+                فورًا
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  updateControls(
+                    {
+                      boardSection:
+                        BOARD_SECTIONS[
+                          (currentBoardIdx - 1 + BOARD_SECTIONS.length) %
+                            BOARD_SECTIONS.length
+                        ].id,
+                    },
+                    "تم الانتقال للشريحة السابقة"
+                  )
+                }
+                className="flex items-center gap-1 rounded-xl bg-white/10 px-3.5 py-2 text-sm font-black hover:bg-white/20"
+              >
+                <ChevronRight className="size-4" /> الشريحة السابقة
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  updateControls(
+                    {
+                      boardSection:
+                        BOARD_SECTIONS[(currentBoardIdx + 1) % BOARD_SECTIONS.length].id,
+                    },
+                    "تم الانتقال للشريحة التالية"
+                  )
+                }
+                className="flex items-center gap-1 rounded-xl bg-amber-400 px-3.5 py-2 text-sm font-black text-amber-950 hover:bg-amber-300"
+              >
+                الشريحة التالية <ChevronLeft className="size-4" />
+              </button>
+            </div>
+          </div>
+
+          {/* أزرار الشرائح الثمان */}
+          <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {BOARD_SECTIONS.map((s) => {
+              const active = controls?.boardSection === s.id;
+              return (
+                <button
+                  type="button"
+                  key={s.id}
+                  onClick={() => {
+                    setNSection(s.id);
+                    void updateControls(
+                      { boardSection: s.id },
+                      `تم عرض «${s.label}» على السبورة`
+                    );
+                  }}
+                  className={`rounded-2xl p-3 text-right text-sm font-black transition ${
+                    active
+                      ? "bg-amber-400 text-amber-950 shadow-lg ring-2 ring-white"
+                      : "bg-white/10 text-white hover:bg-white/20"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* شريط التحكم في التعليق الصوتي للشريحة الحالية */}
+          <div className="mt-4 rounded-2xl bg-white/10 p-4 ring-1 ring-white/15">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-black text-amber-300">
+                  🔊 {currentSlideScript?.title || "التعليق الصوتي للشريحة الحالية"}
+                </p>
+                <p className="mt-1 text-sm leading-6 text-emerald-100">
+                  {currentSlideScript?.text}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (currentSlideScript) {
+                      speakArabic(`${currentSlideScript.title}. ${currentSlideScript.text}`);
+                    }
+                    void updateControls(
+                      {
+                        voiceCommand: "play",
+                        voiceCommandSection: currentSlideId,
+                      },
+                      "تم تشغيل التعليق الصوتي على الشريحة"
+                    );
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl bg-emerald-500 px-4 py-2.5 text-sm font-black text-white shadow hover:bg-emerald-400"
+                >
+                  <Play className="size-4" /> تشغيل التعليق الصوتي للشريحة
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    stopSpeaking();
+                    void updateControls(
+                      {
+                        voiceCommand: "stop",
+                        voiceCommandSection: currentSlideId,
+                      },
+                      "تم إيقاف التعليق الصوتي على الشريحة"
+                    );
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2.5 text-sm font-black text-white shadow hover:bg-rose-500"
+                >
+                  <Square className="size-4" /> إيقاف الصوت
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap gap-2 border-t border-white/10 pt-3">
+              <button
+                type="button"
+                onClick={() =>
+                  controls &&
+                  updateControls({ soundEnabled: !controls.soundEnabled })
+                }
+                className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-black ${
+                  controls?.soundEnabled ? "bg-emerald-600" : "bg-rose-700"
+                }`}
+              >
+                {controls?.soundEnabled ? (
+                  <Volume2 className="size-4" />
+                ) : (
+                  <VolumeX className="size-4" />
+                )}
+                الأصوات التفاعلية لدى الطلاب: {controls?.soundEnabled ? "مفعّلة" : "صامتة"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  controls &&
+                  updateControls({ slideVoiceAutoPlay: !controls.slideVoiceAutoPlay })
+                }
+                className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-black ${
+                  controls?.slideVoiceAutoPlay
+                    ? "bg-amber-400 text-amber-950"
+                    : "bg-white/10"
+                }`}
+              >
+                التشغيل التلقائي للتعليق عند تغيير الشريحة:{" "}
+                {controls?.slideVoiceAutoPlay ? "مفعّل" : "متوقف"}
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  controls &&
+                  updateControls({ slideVoiceShowBar: !controls.slideVoiceShowBar })
+                }
+                className={`flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-black ${
+                  controls?.slideVoiceShowBar ? "bg-sky-600" : "bg-white/10"
+                }`}
+              >
+                شريط التعليق الصوتي على الشرائح:{" "}
+                {controls?.slideVoiceShowBar ? "ظاهر" : "مخفي"}
+              </button>
+            </div>
+          </div>
+
+          {/* الشعبة المتاحة وإعلان المعلم */}
+          <div className="mt-4 grid gap-3 lg:grid-cols-2">
+            <div className="rounded-2xl bg-white/5 p-3.5 ring-1 ring-white/10">
+              <p className="text-xs font-black text-emerald-200">
+                تحديد الشعبة النشطة عند دخول الطلاب (بدون رقم أكاديمي أو رمز):
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {["الكل", ...CLASS_SECTIONS].map((sec) => (
+                  <button
+                    type="button"
+                    key={sec}
+                    onClick={() =>
+                      updateControls(
+                        { activeClassSection: sec },
+                        `تم ضبط شعبة الدخول على: ${sec}`
+                      )
+                    }
+                    className={`rounded-xl px-3.5 py-2 text-xs font-black ${
+                      (controls?.activeClassSection || "الكل") === sec
+                        ? "bg-amber-400 text-amber-950"
+                        : "bg-white/10"
+                    }`}
+                  >
+                    {sec === "الكل" ? "الشعبتان معًا (سادس أ + سادس ب)" : `تخصيص لـ ${sec}`}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="rounded-2xl bg-white/5 p-3.5 ring-1 ring-white/10">
+              <p className="flex items-center gap-1.5 text-xs font-black text-emerald-200">
+                <Megaphone className="size-4" /> إعلان عاجل يظهر أعلى الدرس والسبورة:
+              </p>
+              <div className="mt-2 flex gap-2">
+                <input
+                  value={announcement}
+                  onChange={(e) => setAnnouncement(e.target.value)}
+                  placeholder="مثال: ركزوا على إنجازات الملك فيصل استعدادًا للمسابقة…"
+                  className="flex-1 rounded-xl bg-white/10 px-3 py-2 text-sm font-bold text-white placeholder:text-emerald-300/60 outline-none ring-1 ring-white/20"
+                />
+                <button
+                  type="button"
+                  onClick={() => updateControls({ announcement }, "تم نشر الإعلان")}
+                  className="rounded-xl bg-amber-400 px-4 text-sm font-black text-amber-950"
+                >
+                  نشر
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* تخصيص وتسجيل التعليق الصوتي على الشرائح */}
         <div className="no-print mt-6 rounded-3xl bg-white p-5 shadow-lg sm:p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
@@ -1236,6 +1920,7 @@ export default function TeacherPage() {
               </p>
             </div>
             <button
+              type="button"
               onClick={() => loadDefaultScriptToEditor(nSection)}
               className="flex items-center gap-1.5 rounded-full bg-violet-100 px-4 py-2 text-xs font-black text-violet-900 hover:bg-violet-200"
             >
@@ -1284,6 +1969,7 @@ export default function TeacherPage() {
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 {!recording ? (
                   <button
+                    type="button"
                     onClick={startRec}
                     className="flex items-center gap-1.5 rounded-2xl bg-rose-600 px-4 py-2.5 text-sm font-black text-white shadow"
                   >
@@ -1291,6 +1977,7 @@ export default function TeacherPage() {
                   </button>
                 ) : (
                   <button
+                    type="button"
                     onClick={stopRec}
                     className="flex animate-pulse items-center gap-1.5 rounded-2xl bg-rose-800 px-4 py-2.5 text-sm font-black text-white"
                   >
@@ -1307,12 +1994,14 @@ export default function TeacherPage() {
                   />
                 </label>
                 <button
+                  type="button"
                   onClick={() => (nBody || nTitle) && speakArabic(`${nTitle}. ${nBody}`)}
                   className="flex items-center gap-1.5 rounded-2xl bg-violet-100 px-4 py-2.5 text-sm font-black text-violet-800"
                 >
                   <Play className="size-4" /> معاينة القراءة
                 </button>
                 <button
+                  type="button"
                   onClick={() => stopSpeaking()}
                   className="rounded-2xl bg-slate-100 px-3 py-2.5 text-sm font-black text-slate-600"
                 >
@@ -1323,6 +2012,7 @@ export default function TeacherPage() {
                 <div className="mt-3 flex items-center gap-2">
                   <audio controls src={nAudio} className="h-10 flex-1" />
                   <button
+                    type="button"
                     onClick={() => setNAudio(null)}
                     className="rounded-xl bg-rose-100 px-3 py-2 text-xs font-black text-rose-700"
                   >
@@ -1331,6 +2021,7 @@ export default function TeacherPage() {
                 </div>
               )}
               <button
+                type="button"
                 onClick={saveNote}
                 disabled={!nTitle.trim()}
                 className="mt-3 w-full rounded-2xl bg-violet-600 py-3 font-black text-white shadow disabled:opacity-40"
@@ -1369,6 +2060,7 @@ export default function TeacherPage() {
                         <p className="truncate text-sm text-slate-500">{n.body}</p>
                       </div>
                       <button
+                        type="button"
                         onClick={() =>
                           updateControls(
                             {
@@ -1385,6 +2077,7 @@ export default function TeacherPage() {
                         <Play className="size-4" />
                       </button>
                       <button
+                        type="button"
                         onClick={() => toggleNote(n)}
                         title={n.isPublished ? "إخفاء عن الشريحة" : "إظهار على الشريحة"}
                         className={`grid size-9 place-items-center rounded-full ${
@@ -1400,6 +2093,7 @@ export default function TeacherPage() {
                         )}
                       </button>
                       <button
+                        type="button"
                         onClick={() => deleteNote(n.id)}
                         className="grid size-9 place-items-center rounded-full bg-rose-100 text-rose-600"
                       >
@@ -1419,146 +2113,20 @@ export default function TeacherPage() {
           </div>
         </div>
 
-        {/* ٤) متابعة تقدم الطلاب والأنشطة */}
-        <div className="no-print mt-6 flex flex-wrap items-center gap-2">
-          {["الكل", ...CLASS_SECTIONS].map((c) => (
-            <button
-              key={c}
-              onClick={() => setClsFilter(c)}
-              className={`rounded-full px-4 py-2 font-black shadow-sm ${
-                clsFilter === c ? "bg-emerald-700 text-white" : "bg-white"
-              }`}
-            >
-              {c === "الكل" ? "كل الشعب" : `شعبة ${c}`}
-            </button>
-          ))}
-          <div className="relative mr-auto w-full sm:w-64">
-            <Search className="absolute right-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="ابحث باسم الطالب…"
-              className="w-full rounded-full border-2 border-white bg-white py-2 pl-3 pr-9 font-bold shadow outline-none focus:border-emerald-400"
-            />
-          </div>
-        </div>
-
-        <div className="no-print mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-          {[
-            { label: "طالب بدأ الدرس", value: stats.students, icon: Users, color: "bg-emerald-600" },
-            { label: "محاولة نشاط/تقويم", value: attempts.length, icon: BarChart3, color: "bg-sky-600" },
-            { label: "متوسط الأداء العام", value: `${stats.avg}٪`, icon: Crown, color: "bg-amber-500" },
-            { label: "مشاركات المسابقة", value: activeCompSource.length, icon: Trophy, color: "bg-rose-500" },
-          ].map((s) => (
-            <div key={s.label} className="rounded-3xl bg-white p-4 shadow">
-              <span
-                className={`grid size-10 place-items-center rounded-xl text-white ${s.color}`}
-              >
-                <s.icon className="size-5" />
-              </span>
-              <p className="mt-2 text-3xl font-black text-emerald-950">{s.value}</p>
-              <p className="text-sm font-bold text-slate-500">{s.label}</p>
-            </div>
-          ))}
-        </div>
-
-        {/* الطلاب المسجلون دخولهم */}
-        <div className="no-print mt-5 rounded-3xl bg-white p-5 shadow">
-          <h2 className="flex items-center gap-2 font-black text-emerald-950">
-            <LogIn className="size-5 text-emerald-700" /> الطلاب المسجلون عبر بوابة الدخول (
-            {registered.length})
-          </h2>
-          <p className="mt-1 text-sm font-bold text-slate-500">
-            سادس أ: {registered.filter((s) => s.classSection === "سادس أ").length} طالب •
-            سادس ب: {registered.filter((s) => s.classSection === "سادس ب").length} طالب
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            {registered.slice(0, 24).map((s) => (
-              <span
-                key={s.id}
-                className="rounded-full bg-emerald-50 px-3 py-1.5 text-sm font-black text-emerald-900 ring-1 ring-emerald-100"
-              >
-                {s.studentName} <span className="text-emerald-600">• {s.classSection}</span>
-              </span>
-            ))}
-            {registered.length === 0 && (
-              <span className="font-bold text-slate-400">
-                لا أحد سجل دخوله بعد — شارك رابط الموقع مع الطلاب.
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* جدول تقدم الطلاب في الأنشطة */}
-        <div className="no-print mt-5 overflow-hidden rounded-3xl bg-white shadow">
-          <h2 className="border-b p-4 font-black text-emerald-950">
-            تقدّم الطلاب في أنشطة الدرس ({students.length})
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[720px] text-right">
-              <thead className="bg-[#f7f4ec] text-sm">
-                <tr>
-                  {[
-                    "الطالب",
-                    "الشعبة",
-                    "المحاولات",
-                    "الإكمال",
-                    "متوسط الأداء",
-                    "أفضل تقويم ختامي",
-                    "آخر نشاط",
-                  ].map((h) => (
-                    <th key={h} className="p-3 font-black">
-                      {h}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {students.map((s) => (
-                  <tr key={s.name + s.cls} className="border-t hover:bg-emerald-50/50">
-                    <td className="p-3 font-black">{s.name}</td>
-                    <td className="p-3 font-bold">{s.cls}</td>
-                    <td className="p-3">{s.attempts}</td>
-                    <td className="p-3">
-                      <div className="flex items-center gap-2">
-                        <div className="h-2.5 w-24 overflow-hidden rounded-full bg-slate-100">
-                          <div
-                            className="h-full bg-emerald-500"
-                            style={{ width: `${s.completion}%` }}
-                          />
-                        </div>
-                        <span className="font-black">{s.completion}٪</span>
-                      </div>
-                    </td>
-                    <td className="p-3 font-bold">{s.avg}٪</td>
-                    <td className="p-3 font-bold">
-                      {s.quizBest ? `${s.quizBest}/١٠` : "—"}
-                    </td>
-                    <td className="p-3 text-sm text-slate-500">{fmtDate(s.last)}</td>
-                  </tr>
-                ))}
-                {students.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="p-6 text-center font-bold text-slate-400">
-                      لا توجد بيانات بعد — شارك رابط الدرس مع الطلاب أو أضف بيانات تجريبية.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="no-print mt-5 grid gap-4 lg:grid-cols-2">
+        {/* القسم ٤: مقارنة الشعبتين وسجل المحاولات التفصيلي */}
+        <section
+          id="attempts-log-section"
+          className="no-print mt-6 scroll-mt-24 grid gap-4 lg:grid-cols-2"
+        >
           <div className="rounded-3xl bg-white p-5 shadow">
-            <h2 className="font-black text-emerald-950">مقارنة الشعبَتين وأداء الأنشطة</h2>
+            <h2 className="font-black text-emerald-950">مقارنة الشعبَتين وأداء المحطات</h2>
             <div className="mt-3 space-y-4">
               {stats.perClass.map((c) => (
                 <div key={c.c}>
                   <div className="flex justify-between font-black">
                     <span>شعبة {c.c}</span>
                     <span className="text-sm text-slate-500">
-                      {c.students} طالب • {c.attempts} محاولة • {c.comp} مسابقة
+                      {c.students} طالب • {c.attempts} نشاط • {c.comp} مسابقة
                     </span>
                   </div>
                   <div className="mt-1.5 h-4 overflow-hidden rounded-full bg-slate-100">
@@ -1580,7 +2148,7 @@ export default function TeacherPage() {
                   <div className="h-3 flex-1 overflow-hidden rounded-full bg-slate-100">
                     <div className="h-full bg-amber-500" style={{ width: `${a.avg}%` }} />
                   </div>
-                  <span className="w-16 text-left font-black">
+                  <span className="w-20 text-left font-black">
                     {a.avg}٪ ({a.count})
                   </span>
                 </div>
@@ -1590,10 +2158,10 @@ export default function TeacherPage() {
 
           <div className="overflow-hidden rounded-3xl bg-white shadow">
             <h2 className="border-b p-4 font-black text-emerald-950">
-              أحدث محاولات الأنشطة المباشرة
+              أحدث تفاعلات ومحاولات الطلاب المباشرة ({filteredAttempts.length})
             </h2>
             <div className="max-h-96 overflow-y-auto">
-              {filteredAttempts.slice(0, 25).map((a) => (
+              {filteredAttempts.slice(0, 30).map((a) => (
                 <div key={a.id} className="flex items-center gap-3 border-b p-3 last:border-0">
                   <span
                     className={`grid size-10 shrink-0 place-items-center rounded-full font-black text-white ${
@@ -1620,12 +2188,12 @@ export default function TeacherPage() {
               ))}
               {filteredAttempts.length === 0 && (
                 <p className="p-6 text-center font-bold text-slate-400">
-                  لا محاولات مطابقة.
+                  لا محاولات مسجلة بعد.
                 </p>
               )}
             </div>
           </div>
-        </div>
+        </section>
 
         {/* ============ منطقة الطباعة الرسمية (تقرير المسابقة أو التقرير الشامل) ============ */}
         <div className="print-area mt-8 rounded-3xl bg-white p-6 shadow">
@@ -1761,10 +2329,11 @@ export default function TeacherPage() {
                     <th>م</th>
                     <th>اسم الطالب</th>
                     <th>الشعبة</th>
-                    <th>عدد المحاولات</th>
+                    <th>المحطات المنجزة</th>
                     <th>نسبة إكمال الدرس</th>
                     <th>متوسط الأداء</th>
-                    <th>أفضل تقويم ختامي</th>
+                    <th>التقويم الختامي</th>
+                    <th>نقاط المسابقة</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1773,15 +2342,18 @@ export default function TeacherPage() {
                       <td>{i + 1}</td>
                       <td>{s.name}</td>
                       <td>{s.cls}</td>
-                      <td>{s.attempts}</td>
+                      <td>
+                        {s.stationDoneCount}/{LESSON_STATIONS.length}
+                      </td>
                       <td>{s.completion}٪</td>
                       <td>{s.avg}٪</td>
                       <td>{s.quizBest ? `${s.quizBest}/١٠` : "—"}</td>
+                      <td>{s.compBest !== null ? s.compBest : "—"}</td>
                     </tr>
                   ))}
                   {students.length === 0 && (
                     <tr>
-                      <td colSpan={7}>لا توجد بيانات طلاب حتى الآن.</td>
+                      <td colSpan={8}>لا توجد بيانات طلاب حتى الآن.</td>
                     </tr>
                   )}
                 </tbody>
@@ -1823,13 +2395,13 @@ export default function TeacherPage() {
                 </tbody>
               </table>
               <h2 className="mt-6 font-black text-emerald-900">
-                ثالثًا: ملخص أداء الأنشطة
+                ثالثًا: ملخص أداء محطات الدرس
               </h2>
               <table className="mt-2 w-full">
                 <thead>
                   <tr>
                     <th>النشاط / التقويم</th>
-                    <th>عدد المحاولات</th>
+                    <th>عدد الطلاب المنجزين</th>
                     <th>متوسط الأداء</th>
                   </tr>
                 </thead>

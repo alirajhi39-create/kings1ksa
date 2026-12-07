@@ -22,12 +22,14 @@ export const attempts = pgTable("attempts", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-/** الطلاب المسجلون عبر بوابة الدخول */
+/** الطلاب المسجلون عبر بوابة الدخول أو المتصلون من أي جهاز */
 export const students = pgTable("students", {
   id: serial("id").primaryKey(),
   studentName: text("student_name").notNull(),
   classSection: text("class_section").notNull(),
   studentCode: text("student_code").notNull().default(""),
+  currentActivity: text("current_activity").notNull().default("متصل في الدرس"),
+  deviceInfo: text("device_info").notNull().default("متصفح ويب"),
   lastLoginAt: timestamp("last_login_at").defaultNow().notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });

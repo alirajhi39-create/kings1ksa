@@ -1,9 +1,7 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import {
   Crown,
-  LogIn,
   Medal,
   PauseCircle,
   Play,
@@ -15,10 +13,20 @@ import {
   Flag,
   Printer,
   Radio,
+  Smartphone,
+  UserCheck,
+  CheckCircle2,
 } from "lucide-react";
-import { COMPETITION_QUESTIONS, shuffle } from "@/lib/lesson-data";
-import { getStudent, fetchControls, syncSoundFromControls, type Controls } from "@/lib/student";
-import { playCorrect, playWrong, playCelebrate, playTick, playStart } from "@/lib/sounds";
+import { CLASS_SECTIONS, COMPETITION_QUESTIONS, shuffle } from "@/lib/lesson-data";
+import {
+  getStudent,
+  saveStudent,
+  fetchControls,
+  syncSoundFromControls,
+  detectDeviceLabel,
+  type Controls,
+} from "@/lib/student";
+import { playClick, playCorrect, playWrong, playCelebrate, playTick, playStart } from "@/lib/sounds";
 import Confetti from "@/components/Confetti";
 
 interface Entry {
@@ -43,12 +51,37 @@ interface Q {
 type Phase = "ready" | "play" | "done";
 
 export default function CompetitionPage() {
-  const [student] = useState(getStudent());
+  const [student, setStudent] = useState<ReturnType<typeof getStudent>>(null);
+  const [nameInput, setNameInput] = useState("");
+  const [clsInput, setClsInput] = useState<string>("سادس أ");
+  const [nameError, setNameError] = useState("");
   const [controls, setControls] = useState<Controls | null>(null);
+  const [deviceLabel, setDeviceLabel] = useState("جهاز ذكي");
+
+  useEffect(() => {
+    setDeviceLabel(detectDeviceLabel());
+    const syncStudent = () => {
+      const s = getStudent();
+      setStudent(s);
+      if (s) {
+        setNameInput(s.name);
+        setClsInput(s.classSection);
+      }
+    };
+    syncStudent();
+    window.addEventListener("student-changed", syncStudent);
+    window.addEventListener("storage", syncStudent);
+    return () => {
+      window.removeEventListener("student-changed", syncStudent);
+      window.removeEventListener("storage", syncStudent);
+    };
+  }, []);
+
   const [board, setBoard] = useState<Entry[]>([]);
   const [filter, setFilter] = useState<string>("الكل");
   const [phase, setPhase] = useState<Phase>("ready");
   const [notice, setNotice] = useState("");
+  const [liveSynced, setLiveSynced] = useState(false);
 
   const perQ = controls?.competitionTimePerQ || 20;
   const mode = controls?.competitionMode || "self";
@@ -72,16 +105,17 @@ export default function CompetitionPage() {
   const startedAtRef = useRef(0);
   const sessionRef = useRef<string>("");
   const perQRef = useRef(20);
+  const activeStudentRef = useRef<{ name: string; classSection: string } | null>(null);
 
   useEffect(() => {
     perQRef.current = perQ;
   }, [perQ]);
 
-  const status = controls?.competitionStatus ?? "closed";
+  const status = controls?.competitionStatus ?? "live";
   const isLive = status === "live";
   const allowedClass = controls?.competitionAllowedClass || "الكل";
-  const classAllowed =
-    !student || allowedClass === "الكل" || allowedClass === student.classSection;
+  const effectiveClass = clsInput || student?.classSection || "سادس أ";
+  const classAllowed = allowedClass === "الكل" || allowedClass === effectiveClass;
 
   const loadBoard = useCallback(() => {
     fetch("/api/competition", { cache: "no-store" })
@@ -92,48 +126,79 @@ export default function CompetitionPage() {
       .catch(() => {});
   }, []);
 
+  // إرسال التقدم اللحظي بعد كل سؤال وعند انتهاء السباق ليتابعه المعلم من أي جهاز
+  const syncLiveScore = useCallback(
+    async (
+      currentScore: number,
+      currentCorrect: number,
+      questionReached: number,
+      isFinal: boolean
+    ) => {
+      const curStudent = activeStudentRef.current || student || getStudent();
+      if (!curStudent?.name) return;
+      const duration = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+      try {
+        const r = await fetch("/api/competition", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            studentName: curStudent.name,
+            classSection: curStudent.classSection,
+            score: currentScore,
+            correct: currentCorrect,
+            total: COMPETITION_QUESTIONS.length,
+            durationSec: duration,
+            questionReached,
+            isFinal,
+            deviceInfo: detectDeviceLabel(),
+          }),
+        });
+        if (r.ok) {
+          const saved = (await r.json()) as Entry;
+          setLiveSynced(true);
+          if (isFinal) setFinalEntry(saved);
+          loadBoard();
+        } else if (isFinal) {
+          const d = await r.json().catch(() => ({}));
+          setNotice(d.error || "لم تُحفظ النتيجة لأن المعلم أوقف الجولة");
+        }
+      } catch {}
+    },
+    [student, loadBoard]
+  );
+
   const finish = useCallback(async () => {
     if (finishedRef.current) return;
     finishedRef.current = true;
     setPhase("done");
     if (correctRef.current >= 6) playCelebrate();
     else playCorrect();
-    const duration = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
-    if (!student) return;
-    try {
-      const r = await fetch("/api/competition", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          studentName: student.name,
-          classSection: student.classSection,
-          score: scoreRef.current,
-          correct: correctRef.current,
-          total: COMPETITION_QUESTIONS.length,
-          durationSec: duration,
-        }),
-      });
-      if (r.ok) setFinalEntry(await r.json());
-      else {
-        const d = await r.json().catch(() => ({}));
-        setNotice(d.error || "لم تُحفظ النتيجة لأن المعلم أنهى الجولة");
-      }
-    } catch {}
-    loadBoard();
-  }, [student, loadBoard]);
+    await syncLiveScore(
+      scoreRef.current,
+      correctRef.current,
+      COMPETITION_QUESTIONS.length,
+      true
+    );
+  }, [syncLiveScore]);
 
   const loadControls = useCallback(async () => {
     const c = await fetchControls();
     if (c) {
       setControls(c);
       syncSoundFromControls(c);
-      if (sessionRef.current && c.competitionSession !== sessionRef.current && phase !== "ready") {
+      if (c.activeClassSection && c.activeClassSection !== "الكل" && phase === "ready") {
+        setClsInput(c.activeClassSection);
+      }
+      if (
+        sessionRef.current &&
+        c.competitionSession !== sessionRef.current &&
+        phase !== "ready"
+      ) {
         finishedRef.current = true;
         setPhase("ready");
         setFinalEntry(null);
-        setNotice("بدأ المعلم جولة جديدة — استعد من جديد!");
+        setNotice("بدأ المعلم جولة جديدة — اضغط ابدأ السباق للمشاركة!");
       }
-      // إذا أنهى المعلم الجولة بينما الطالب في وضع تحكم المعلم سؤالاً بسؤال، نحفظ نتيجته
       if (c.competitionStatus === "ended" && phase === "play" && !finishedRef.current) {
         void finish();
       }
@@ -144,7 +209,7 @@ export default function CompetitionPage() {
   useEffect(() => {
     loadBoard();
     void loadControls();
-    const t1 = setInterval(loadBoard, 3500);
+    const t1 = setInterval(loadBoard, 3000);
     const t2 = setInterval(loadControls, 2500);
     return () => {
       clearInterval(t1);
@@ -166,7 +231,6 @@ export default function CompetitionPage() {
   const goNext = useCallback(() => {
     if (finishedRef.current) return;
     if (mode === "teacher") {
-      // في وضع تحكم المعلم ينتظر الطالب انتقال المعلم للسؤال التالي أو إنهاء الجولة
       return;
     }
     if (idxRef.current + 1 >= qs.length) {
@@ -191,6 +255,12 @@ export default function CompetitionPage() {
             lockedRef.current = true;
             playWrong();
             setPicked("__timeout__");
+            void syncLiveScore(
+              scoreRef.current,
+              correctRef.current,
+              idxRef.current + 1,
+              false
+            );
             setTimeout(goNext, 900);
           }
           return 0;
@@ -200,19 +270,23 @@ export default function CompetitionPage() {
       });
     }, 1000);
     return () => clearInterval(t);
-  }, [phase, idx, picked, status, goNext]);
-
-  const alreadyPlayedInRound = useMemo(() => {
-    if (!student || controls?.competitionAllowRetake !== false) return null;
-    return (
-      board.find(
-        (b) => b.studentName === student.name && b.classSection === student.classSection
-      ) || null
-    );
-  }, [board, student, controls?.competitionAllowRetake]);
+  }, [phase, idx, picked, status, goNext, syncLiveScore]);
 
   const start = () => {
-    if (!student || !isLive || !classAllowed || alreadyPlayedInRound) return;
+    const cleanName = nameInput.trim();
+    if (cleanName.length < 2) {
+      setNameError("من فضلك اكتب اسمك أولًا لبدء المسابقة");
+      playWrong();
+      return;
+    }
+    if (!isLive || !classAllowed) return;
+    setNameError("");
+
+    const identity = { name: cleanName, classSection: effectiveClass };
+    activeStudentRef.current = identity;
+    saveStudent(identity, "بدأ المسابقة الحية");
+    setStudent(identity);
+
     const orderedBase =
       mode === "teacher" ? COMPETITION_QUESTIONS : shuffle(COMPETITION_QUESTIONS);
     setQs(orderedBase.map((q) => ({ ...q, opts: shuffle(q.options) })));
@@ -233,6 +307,8 @@ export default function CompetitionPage() {
     sessionRef.current = controls?.competitionSession || sessionRef.current;
     setPhase("play");
     playStart();
+    // تسجيل فوري لبداية المتسابق ليظهر عند المعلم على الفور
+    void syncLiveScore(0, 0, startIdx + 1, false);
   };
 
   const pick = (o: string) => {
@@ -249,6 +325,13 @@ export default function CompetitionPage() {
     } else {
       playWrong();
     }
+    // إرسال النتيجة اللحظية بعد هذا السؤال مباشرة لقاعدة البيانات ولوحة المعلم
+    void syncLiveScore(
+      scoreRef.current,
+      correctRef.current,
+      idxRef.current + 1,
+      false
+    );
     setTimeout(goNext, 950);
   };
 
@@ -256,13 +339,19 @@ export default function CompetitionPage() {
     () => (filter === "الكل" ? board : board.filter((b) => b.classSection === filter)),
     [board, filter]
   );
-  const myRank = finalEntry ? board.findIndex((b) => b.id === finalEntry.id) + 1 : 0;
+  const myRank = finalEntry
+    ? board.findIndex((b) => b.id === finalEntry.id) + 1
+    : student
+    ? board.findIndex(
+        (b) => b.studentName === student.name && b.classSection === student.classSection
+      ) + 1
+    : 0;
   const medal = ["🥇", "🥈", "🥉"];
   const currentQ = qs[idx];
 
   const statusBanner = {
     closed: {
-      text: "المسابقة مغلقة الآن — انتظر حتى يبدأها المعلم من لوحته",
+      text: "المسابقة مغلقة الآن — انتظر حتى يفتحها المعلم من لوحته",
       cls: "bg-slate-700",
     },
     paused: {
@@ -274,7 +363,7 @@ export default function CompetitionPage() {
       cls: "bg-emerald-700",
     },
     live: {
-      text: `الجولة مباشرة الآن (${
+      text: `الجولة مباشرة الآن على جميع الأجهزة (${
         mode === "teacher" ? `تحكم المعلم: السؤال ${teacherQIdx + 1}` : "انطلاق حر"
       } • ${perQ} ثانية للسؤال) — بالتوفيق!`,
       cls: "bg-rose-600",
@@ -284,22 +373,25 @@ export default function CompetitionPage() {
   return (
     <div className="pattern-bg min-h-[80vh]">
       <div className="mx-auto max-w-7xl px-3 py-6 sm:px-4">
-        <div className="no-print overflow-hidden rounded-3xl bg-gradient-to-l from-amber-500 via-orange-500 to-rose-500 p-6 text-white shadow-xl sm:p-8">
+        <div className="no-print overflow-hidden rounded-3xl bg-gradient-to-l from-amber-500 via-orange-500 to-rose-500 p-5 text-white shadow-xl sm:p-8">
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div>
-              <h1 className="flex items-center gap-2 text-3xl font-black">
-                <Trophy className="size-9" />{" "}
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-black/20 px-3 py-1 text-xs font-black">
+                <Smartphone className="size-3.5" /> تعمل على أي جهاز ({deviceLabel}) • متصلة
+                بلوحة المعلم لحظيًا
+              </span>
+              <h1 className="mt-2 flex items-center gap-2 text-2xl font-black sm:text-3xl">
+                <Trophy className="size-8 shrink-0" />{" "}
                 {controls?.competitionTitle || "مسابقة ملوك المملكة الحية"}
               </h1>
-              <p className="mt-1 font-bold text-white/85">
-                ٨ أسئلة • {perQ} ثانية للسؤال • الإجابات تُخلط لكل طالب • التحكم الكامل من لوحة
-                المعلم
+              <p className="mt-1 text-sm font-bold text-white/90 sm:text-base">
+                ٨ أسئلة • {perQ} ثانية للسؤال • تُحفظ نتيجتك بعد كل سؤال مباشرة عند المعلم
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 text-center">
               <div className="rounded-2xl bg-white/20 px-4 py-2 backdrop-blur">
                 <p className="text-2xl font-black">{board.length}</p>
-                <p className="text-xs font-bold">مشارك في الجولة</p>
+                <p className="text-xs font-bold">متسابق</p>
               </div>
               <div className="rounded-2xl bg-white/20 px-4 py-2 backdrop-blur">
                 <p className="text-2xl font-black">
@@ -311,20 +403,21 @@ export default function CompetitionPage() {
                     ? "منتهية"
                     : "مغلقة"}
                 </p>
-                <p className="text-xs font-bold">حالة الجولة</p>
+                <p className="text-xs font-bold">حالة المسابقة</p>
               </div>
               <button
+                type="button"
                 onClick={() => window.print()}
                 className="flex items-center gap-1.5 rounded-2xl bg-white px-4 py-3 text-sm font-black text-amber-950 shadow hover:bg-amber-50"
               >
-                <Printer className="size-4" /> طباعة نتائج المسابقة
+                <Printer className="size-4" /> طباعة النتائج
               </button>
             </div>
           </div>
         </div>
 
         <div
-          className={`no-print mt-4 rounded-2xl p-3.5 text-center font-black text-white ${statusBanner.cls}`}
+          className={`no-print mt-4 rounded-2xl p-3.5 text-center font-black text-white shadow ${statusBanner.cls}`}
         >
           {statusBanner.text}
         </div>
@@ -336,40 +429,67 @@ export default function CompetitionPage() {
 
         <div className="no-print mt-6 grid gap-6 lg:grid-cols-5">
           <div className="lg:col-span-3">
-            {!student ? (
-              <div className="animate-pop rounded-3xl bg-white p-8 text-center shadow-lg">
-                <LogIn className="mx-auto size-12 text-emerald-700" />
-                <h2 className="mt-3 text-xl font-black">
-                  سجّل دخولك أولًا للمشاركة في المسابقة
-                </h2>
-                <Link
-                  href="/login?next=/competition"
-                  className="mt-4 inline-block rounded-2xl bg-emerald-700 px-6 py-3 font-black text-white"
-                >
-                  الذهاب لصفحة الدخول
-                </Link>
-              </div>
-            ) : phase === "ready" ? (
-              <div className="animate-pop rounded-3xl bg-white p-6 shadow-lg">
-                <h2 className="flex items-center gap-2 text-xl font-black text-emerald-950">
-                  <Users className="size-6 text-amber-500" /> بطاقة المتسابق
-                </h2>
-                <div className="mt-4 flex flex-wrap items-center gap-3 rounded-2xl bg-[#f7f4ec] p-4">
-                  <span className="grid size-12 place-items-center rounded-full bg-emerald-700 text-lg font-black text-white">
-                    {student.name.slice(0, 1)}
-                  </span>
-                  <div className="flex-1">
-                    <p className="font-black text-emerald-950">{student.name}</p>
-                    <p className="text-sm font-bold text-slate-500">
-                      شعبة {student.classSection}
-                    </p>
+            {phase === "ready" ? (
+              <div className="animate-pop rounded-3xl bg-white p-5 shadow-lg sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="flex items-center gap-2 text-xl font-black text-emerald-950">
+                    <Users className="size-6 text-amber-500" /> بطاقة دخول المسابقة السريع (من
+                    أي جهاز)
+                  </h2>
+                  {student && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-black text-emerald-800">
+                      <UserCheck className="size-3.5" /> متصل باسم: {student.name}
+                    </span>
+                  )}
+                </div>
+                <p className="mt-1 text-sm font-bold text-slate-500">
+                  اكتب اسمك واختر شعبتك ثم اضغط «ابدأ السباق الآن» — ستظهر نتيجتك فورًا على
+                  جهاز المعلم والسبورة الذكية.
+                </p>
+
+                <div className="mt-4 space-y-4 rounded-2xl bg-[#f7f4ec] p-4">
+                  <div>
+                    <label className="mb-1.5 block text-sm font-extrabold text-emerald-950">
+                      اسم الطالب المتسابق
+                    </label>
+                    <input
+                      value={nameInput}
+                      onChange={(e) => {
+                        setNameInput(e.target.value);
+                        setNameError("");
+                      }}
+                      placeholder="اكتب اسمك الثلاثي هنا…"
+                      className="w-full rounded-2xl border-2 border-white bg-white px-4 py-3.5 text-base font-black text-emerald-950 shadow-sm outline-none focus:border-amber-500"
+                    />
+                    {nameError && (
+                      <p className="mt-1.5 text-xs font-black text-rose-600">{nameError}</p>
+                    )}
                   </div>
-                  <Link
-                    href="/login"
-                    className="rounded-full bg-white px-3 py-1.5 text-sm font-black text-emerald-700 shadow"
-                  >
-                    تبديل الطالب
-                  </Link>
+
+                  <div>
+                    <label className="mb-1.5 block text-sm font-extrabold text-emerald-950">
+                      اختر الشعبة
+                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {CLASS_SECTIONS.map((c) => (
+                        <button
+                          type="button"
+                          key={c}
+                          onClick={() => {
+                            setClsInput(c);
+                            playClick();
+                          }}
+                          className={`rounded-2xl border-2 py-3 text-base font-black transition ${
+                            clsInput === c
+                              ? "border-emerald-600 bg-emerald-600 text-white shadow"
+                              : "border-white bg-white text-slate-700 hover:border-emerald-300"
+                          }`}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
 
                 {!classAllowed && (
@@ -378,54 +498,52 @@ export default function CompetitionPage() {
                   </p>
                 )}
 
-                {alreadyPlayedInRound && (
-                  <div className="mt-4 rounded-2xl bg-emerald-50 p-4 text-center font-black text-emerald-900">
-                    لقد أنهيت مشاركتك في هذه الجولة بنجاح! نتيجتك:{" "}
-                    {alreadyPlayedInRound.score} نقطة ({alreadyPlayedInRound.correct}/
-                    {alreadyPlayedInRound.total} صحيحة).
-                  </div>
-                )}
-
-                <ul className="mt-5 space-y-2 rounded-2xl bg-amber-50 p-4 text-sm font-bold leading-6 text-amber-900">
+                <ul className="mt-4 space-y-1.5 rounded-2xl bg-amber-50 p-4 text-sm font-bold leading-6 text-amber-900">
                   <li>⚡ كل إجابة صحيحة = ١٠٠ نقطة + نقطتين عن كل ثانية متبقية.</li>
                   <li>
-                    ⏱️ زمن كل سؤال: {perQ} ثانية —{" "}
-                    {mode === "teacher"
-                      ? "المعلم ينقل الأسئلة سؤالاً بسؤال لجميع الأجهزة معًا."
-                      : "تنتقل تلقائيًا للسؤال التالي بعد الإجابة."}
+                    📡 تُرسل إجابتك ونقاطك تلقائيًا بعد كل سؤال إلى لوحة المعلم من أي جهاز.
                   </li>
-                  <li>🎛️ يتحكم المعلم ببدء الجولة وإيقافها وإنهائها من لوحته مباشرة.</li>
+                  <li>
+                    ⏱️ زمن كل سؤال: {perQ} ثانية (
+                    {mode === "teacher"
+                      ? "المعلم ينقل الأسئلة سؤالاً بسؤال لجميع الأجهزة"
+                      : "تنتقل تلقائيًا للسؤال التالي"}
+                    ).
+                  </li>
                 </ul>
+
                 <button
+                  type="button"
                   onClick={start}
-                  disabled={!isLive || !classAllowed || !!alreadyPlayedInRound}
-                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-amber-500 to-orange-600 py-4 text-lg font-black text-white shadow disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={!isLive || !classAllowed}
+                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-amber-500 to-orange-600 py-4 text-lg font-black text-white shadow-lg transition hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {alreadyPlayedInRound ? (
-                    <>
-                      <Flag className="size-6" /> تم تسجيل نتيجتك في هذه الجولة
-                    </>
-                  ) : isLive ? (
+                  {isLive ? (
                     <>
                       <Play className="size-6" /> ابدأ السباق الآن
                     </>
                   ) : status === "ended" ? (
                     <>
-                      <Flag className="size-6" /> انتهت الجولة — شاهد النتائج
+                      <Flag className="size-6" /> انتهت الجولة — شاهد لوحة الشرف
                     </>
                   ) : (
                     <>
-                      <PauseCircle className="size-6" /> بانتظار بدء المعلم للجولة…
+                      <PauseCircle className="size-6" /> بانتظار فتح المعلم للمسابقة…
                     </>
                   )}
                 </button>
               </div>
             ) : phase === "play" && currentQ ? (
-              <div className="animate-pop rounded-3xl bg-white p-6 shadow-lg">
-                <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="animate-pop rounded-3xl bg-white p-5 shadow-lg sm:p-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="rounded-full bg-emerald-100 px-3 py-1 text-sm font-black text-emerald-800">
                     السؤال {idx + 1} من {qs.length}
                   </span>
+                  {liveSynced && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-black text-emerald-700">
+                      <CheckCircle2 className="size-3.5" /> متصل بلوحة المعلم
+                    </span>
+                  )}
                   {mode === "teacher" && (
                     <span className="flex items-center gap-1 rounded-full bg-rose-100 px-3 py-1 text-xs font-black text-rose-800">
                       <Radio className="size-3.5 animate-pulse" /> متزامن مع المعلم
@@ -452,7 +570,7 @@ export default function CompetitionPage() {
                     style={{ width: `${(timeLeft / perQ) * 100}%` }}
                   />
                 </div>
-                <h2 className="mt-5 text-2xl font-black leading-10 text-emerald-950">
+                <h2 className="mt-5 text-xl font-black leading-9 text-emerald-950 sm:text-2xl">
                   {currentQ.question}
                 </h2>
                 <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -461,10 +579,11 @@ export default function CompetitionPage() {
                     const isWrong = picked === o && o !== currentQ.correct;
                     return (
                       <button
+                        type="button"
                         key={o}
                         onClick={() => pick(o)}
                         disabled={!!picked || status !== "live"}
-                        className={`rounded-2xl border-2 p-4 text-right text-lg font-black transition ${
+                        className={`rounded-2xl border-2 p-4 text-right text-base font-black transition sm:text-lg ${
                           isRight
                             ? "scale-[1.02] border-emerald-600 bg-emerald-600 text-white"
                             : isWrong
@@ -486,7 +605,7 @@ export default function CompetitionPage() {
                       {picked === "__timeout__"
                         ? `⏰ انتهى الوقت! الإجابة الصحيحة: ${currentQ.correct} — `
                         : picked === currentQ.correct
-                        ? "✅ إجابة صحيحة! "
+                        ? "✅ إجابة صحيحة! تم تحديث نقاطك عند المعلم — "
                         : `❌ الإجابة الصحيحة: ${currentQ.correct} — `}
                       {currentQ.explain}
                     </p>
@@ -495,14 +614,15 @@ export default function CompetitionPage() {
                         <span>
                           {idx + 1 < qs.length
                             ? "بانتظار انتقال المعلم للسؤال التالي…"
-                            : "هذا هو السؤال الأخير! اضغط حفظ النتيجة أو انتظر إنهاء المعلم."}
+                            : "هذا هو السؤال الأخير! اضغط إنهاء السباق."}
                         </span>
                         {idx + 1 >= qs.length && (
                           <button
+                            type="button"
                             onClick={() => void finish()}
                             className="rounded-xl bg-emerald-700 px-4 py-2 text-white"
                           >
-                            تسليم نتيجتي الآن
+                            اعتماد نتيجتي النهائية
                           </button>
                         )}
                       </div>
@@ -517,8 +637,11 @@ export default function CompetitionPage() {
                   <Crown className="size-10 text-amber-600" />
                 </span>
                 <h2 className="mt-3 text-2xl font-black text-emerald-950">
-                  انتهى السباق يا {student.name}!
+                  أحسنت يا {activeStudentRef.current?.name || student?.name || nameInput}!
                 </h2>
+                <p className="mt-1 text-sm font-black text-emerald-700">
+                  ✅ تم إرسال نتيجتك إلى لوحة المعلم والسبورة الذكية
+                </p>
                 <div className="mx-auto mt-4 grid max-w-md grid-cols-3 gap-2">
                   <div className="rounded-2xl bg-[#f7f4ec] p-3">
                     <p className="text-2xl font-black text-emerald-800">{displayScore}</p>
@@ -532,17 +655,11 @@ export default function CompetitionPage() {
                   </div>
                   <div className="rounded-2xl bg-[#f7f4ec] p-3">
                     <p className="text-2xl font-black text-emerald-800">{myRank || "—"}</p>
-                    <p className="text-xs font-bold text-slate-500">ترتيبك في الجولة</p>
+                    <p className="text-xs font-bold text-slate-500">ترتيبك الآن</p>
                   </div>
                 </div>
-                <p className="mt-3 font-bold text-slate-500">
-                  {displayCorrect >= 7
-                    ? "أداء ملكي! 👑"
-                    : displayCorrect >= 5
-                    ? "أحسنت! راجع ما فاتك وعُد للصدارة في الجولة التالية"
-                    : "راجع الدرس التفاعلي ثم انتظر جولة جديدة من المعلم"}
-                </p>
                 <button
+                  type="button"
                   onClick={() => {
                     setPhase("ready");
                     setFinalEntry(null);
@@ -555,15 +672,16 @@ export default function CompetitionPage() {
             ) : null}
           </div>
 
-          {/* لوحة الشرف */}
+          {/* لوحة الشرف المباشرة على جميع الأجهزة */}
           <div className="lg:col-span-2">
             <div className="rounded-3xl bg-emerald-950 p-5 text-white shadow-lg">
               <h2 className="flex items-center gap-2 text-xl font-black">
-                <Medal className="size-6 text-amber-400" /> لوحة شرف الجولة الحالية
+                <Medal className="size-6 text-amber-400" /> لوحة الشرف الحية (جميع الأجهزة)
               </h2>
               <div className="mt-3 flex gap-2">
                 {["الكل", "سادس أ", "سادس ب"].map((f) => (
                   <button
+                    type="button"
                     key={f}
                     onClick={() => setFilter(f)}
                     className={`rounded-full px-3 py-1.5 text-sm font-black ${
@@ -577,44 +695,51 @@ export default function CompetitionPage() {
               <div className="mt-4 space-y-2">
                 {filtered.length === 0 && (
                   <p className="rounded-2xl bg-white/5 p-4 text-center font-bold text-emerald-200">
-                    لا توجد نتائج في هذه الجولة بعد — كن أول الأبطال!
+                    لا توجد نتائج بعد — ابدأ السباق لتتصدر اللوحة!
                   </p>
                 )}
-                {filtered.slice(0, 15).map((e, i) => (
-                  <div
-                    key={e.id}
-                    className={`flex items-center gap-3 rounded-2xl p-3 ${
-                      finalEntry?.id === e.id
-                        ? "bg-amber-400 text-amber-950"
-                        : i === 0
-                        ? "bg-white/15"
-                        : "bg-white/5"
-                    }`}
-                  >
-                    <span className="w-8 text-center text-xl">
-                      {medal[i] || <span className="font-black">{i + 1}</span>}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-black">{e.studentName}</p>
-                      <p
-                        className={`text-xs font-bold ${
-                          finalEntry?.id === e.id ? "text-amber-800" : "text-emerald-300"
-                        }`}
-                      >
-                        {e.classSection} • {e.correct}/{e.total} صحيحة • {e.durationSec} ث
-                      </p>
-                    </div>
-                    <span
-                      className="font-black text-amber-300"
-                      style={finalEntry?.id === e.id ? { color: "#78350f" } : {}}
+                {filtered.slice(0, 15).map((e, i) => {
+                  const isMe =
+                    finalEntry?.id === e.id ||
+                    (student &&
+                      e.studentName === student.name &&
+                      e.classSection === student.classSection);
+                  return (
+                    <div
+                      key={e.id}
+                      className={`flex items-center gap-3 rounded-2xl p-3 ${
+                        isMe
+                          ? "bg-amber-400 text-amber-950"
+                          : i === 0
+                          ? "bg-white/15"
+                          : "bg-white/5"
+                      }`}
                     >
-                      {e.score}
-                    </span>
-                  </div>
-                ))}
+                      <span className="w-8 text-center text-xl">
+                        {medal[i] || <span className="font-black">{i + 1}</span>}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-black">{e.studentName}</p>
+                        <p
+                          className={`text-xs font-bold ${
+                            isMe ? "text-amber-800" : "text-emerald-300"
+                          }`}
+                        >
+                          {e.classSection} • {e.correct}/{e.total} صحيحة • {e.durationSec} ث
+                        </p>
+                      </div>
+                      <span
+                        className="font-black text-amber-300"
+                        style={isMe ? { color: "#78350f" } : {}}
+                      >
+                        {e.score}
+                      </span>
+                    </div>
+                  );
+                })}
               </div>
               <p className="mt-3 text-center text-xs font-bold text-emerald-300">
-                تتحدث تلقائيًا كل ٣ ثوانٍ — وتظهر النتائج نفسها في لوحة المعلم والسبورة
+                تتحدث تلقائيًا كل ٣ ثوانٍ على جميع الهواتف والحواسيب والسبورة
               </p>
             </div>
           </div>
@@ -624,14 +749,16 @@ export default function CompetitionPage() {
         <div className="print-area hidden rounded-3xl bg-white p-6">
           <div className="border-b-4 border-emerald-700 pb-4 text-center">
             <p className="text-sm font-bold text-slate-500">
-              المملكة العربية السعودية • وزارة التعليم • الدراسات الاجتماعية — الصف السادس الابتدائي
+              المملكة العربية السعودية • وزارة التعليم • الدراسات الاجتماعية — الصف السادس
+              الابتدائي
             </p>
             <h1 className="mt-1 text-2xl font-black text-emerald-900">
-              تقرير نتائج المسابقة الحية — {controls?.competitionTitle || "مسابقة ملوك المملكة"}
+              تقرير نتائج المسابقة الحية —{" "}
+              {controls?.competitionTitle || "مسابقة ملوك المملكة"}
             </h1>
             <p className="mt-1 font-bold text-slate-600">
-              الشعبة: {filter} • تاريخ التقرير: {new Date().toLocaleDateString("ar-SA")} • عدد
-              المتسابقين: {filtered.length}
+              الشعبة: {filter} • تاريخ التقرير:{" "}
+              {new Date().toLocaleDateString("ar-SA")} • عدد المتسابقين: {filtered.length}
             </p>
           </div>
           <table className="mt-4 w-full">

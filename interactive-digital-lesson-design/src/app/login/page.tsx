@@ -45,8 +45,8 @@ export default function LoginPage() {
   }, []);
 
   const login = async (n: string, c: string) => {
-    if (n.trim().length < 3) {
-      setError("من فضلك اكتب اسمك الكامل (الاسم الأول واسم العائلة على الأقل)");
+    if (n.trim().length < 2) {
+      setError("من فضلك اكتب اسمك قبل الدخول");
       return;
     }
     setLoading(true);

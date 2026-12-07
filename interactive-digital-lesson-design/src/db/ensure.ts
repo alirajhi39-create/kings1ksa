@@ -8,8 +8,13 @@ import { db } from "./index";
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS students (
     id serial PRIMARY KEY, student_name text NOT NULL, class_section text NOT NULL,
-    student_code text NOT NULL DEFAULT '', last_login_at timestamp NOT NULL DEFAULT now(),
+    student_code text NOT NULL DEFAULT '',
+    current_activity text NOT NULL DEFAULT 'متصل في الدرس',
+    device_info text NOT NULL DEFAULT 'متصفح ويب',
+    last_login_at timestamp NOT NULL DEFAULT now(),
     created_at timestamp NOT NULL DEFAULT now())`,
+  `ALTER TABLE students ADD COLUMN IF NOT EXISTS current_activity text NOT NULL DEFAULT 'متصل في الدرس'`,
+  `ALTER TABLE students ADD COLUMN IF NOT EXISTS device_info text NOT NULL DEFAULT 'متصفح ويب'`,
   `CREATE TABLE IF NOT EXISTS attempts (
     id serial PRIMARY KEY, student_name text NOT NULL, class_section text NOT NULL,
     activity_id text NOT NULL, activity_title text NOT NULL, activity_type text NOT NULL,

@@ -1,12 +1,19 @@
 import { NextResponse } from "next/server";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { lessonControls } from "@/db/schema";
+import { competitionEntries, lessonControls } from "@/db/schema";
 import { ensureDb } from "@/db/ensure";
 
 export async function ensureControls() {
   await ensureDb();
-  await db.insert(lessonControls).values({ id: 1 }).onConflictDoNothing();
+  await db
+    .insert(lessonControls)
+    .values({
+      id: 1,
+      competitionOpen: true,
+      competitionStatus: "live",
+    })
+    .onConflictDoNothing();
   const [row] = await db.select().from(lessonControls).where(eq(lessonControls.id, 1));
   return row;
 }
@@ -29,7 +36,10 @@ export async function POST(req: Request) {
     patch.competitionSession = `round-${Date.now()}`;
     patch.competitionQuestionIndex = 0;
     if (body.competitionTitle) patch.competitionTitle = String(body.competitionTitle).slice(0, 80);
-    patch.boardSection = "competition"; // تنتقل السبورة تلقائيًا لعرض لوحة الشرف
+    patch.boardSection = "competition";
+    if (body.resetResults) {
+      await db.delete(competitionEntries);
+    }
   } else if (body.openCompetitionWithoutReset) {
     patch.competitionStatus = "live";
     patch.competitionOpen = true;
