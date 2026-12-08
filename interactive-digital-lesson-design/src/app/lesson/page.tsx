@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
-import Image from "next/image";
+import SafeImage from "@/components/SafeImage";
 import Link from "next/link";
 import {
   BookOpen,
@@ -741,7 +741,7 @@ function KingCard({
   return (
     <div className="overflow-hidden rounded-3xl bg-white shadow-lg ring-1 ring-emerald-900/5">
       <div className="relative h-56 sm:h-72">
-        <Image src={imgMain} alt={imgCaption} fill className="object-cover" />
+        <SafeImage src={imgMain} alt={imgCaption} fill className="object-cover" priority />
         <div className="absolute inset-0 bg-gradient-to-t from-emerald-950/85 via-emerald-950/20 to-transparent" />
         <div className="absolute bottom-4 right-4 left-4 flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -846,9 +846,9 @@ function KingCard({
           )}
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             {gallery.map((g) => (
-              <figure key={g.src} className="overflow-hidden rounded-2xl shadow">
-                <div className="relative h-32">
-                  <Image src={g.src} alt={g.caption} fill className="object-cover" />
+              <figure key={g.caption} className="overflow-hidden rounded-2xl shadow">
+                <div className="relative h-36">
+                  <SafeImage src={g.src} alt={g.caption} fill className="object-cover" />
                 </div>
                 <figcaption className="bg-emerald-950 px-2 py-1.5 text-center text-xs font-bold text-white">
                   {g.caption}
@@ -1114,7 +1114,7 @@ export default function LessonPage() {
           />
           <div className="grid gap-5 lg:grid-cols-2">
             <div className="relative min-h-72 overflow-hidden rounded-3xl shadow-lg">
-              <Image src="/images/masmak.jpg" alt="قصر المصمك" fill className="object-cover" />
+              <SafeImage src="/images/masmak.jpg" alt="قصر المصمك" fill className="object-cover" priority />
               <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent p-5 pt-16">
                 <p className="font-black text-white">
                   قصر المصمك بالرياض: من هنا بدأت ملحمة التوحيد عام ١٣١٩هـ — وهو العام نفسه
@@ -1163,26 +1163,55 @@ export default function LessonPage() {
             sectionId="saud"
             data={SAUD}
             onDone={markDone}
-            imgMain="https://images.pexels.com/photos/16420473/pexels-photo-16420473.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=627&w=1200"
-            imgCaption="ثمرة نهضة التعليم: الجامعات والمكتبات"
+            imgMain="/images/ksu-modern.jpg"
+            imgCaption="إنشاء أول جامعة في المملكة: جامعة الملك سعود في الرياض"
             gallery={[
               {
-                src: "https://images.pexels.com/photos/35332382/pexels-photo-35332382.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=627&w=1200",
+                src: "/images/makkah.jpg",
                 caption: "توسعة المسجد الحرام بمكة المكرمة",
               },
               {
-                src: "https://images.pexels.com/photos/38498727/pexels-photo-38498727.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=627&w=1200",
+                src: "/images/madinah.jpg",
                 caption: "توسعة المسجد النبوي بالمدينة المنورة",
               },
               {
-                src: "https://images.pexels.com/photos/38096888/pexels-photo-38096888.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=627&w=1200",
-                caption: "الرياض اليوم: عاصمة النهضة والجامعات",
+                src: "/images/university.jpg",
+                caption: "نهضة التعليم والجامعات في المملكة",
               },
             ]}
           />
         </section>
 
         <section id="act1" className="mt-8 scroll-mt-32 space-y-5">
+          {/* صور الكتاب المدرسي ص ٩٣: مبنى جامعة الملك سعود قديمًا وحديثًا */}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <figure className="overflow-hidden rounded-3xl border-2 border-emerald-900/10 bg-white shadow-md">
+              <div className="relative h-56">
+                <SafeImage
+                  src="/images/ksu-old.jpg"
+                  alt="مبنى جامعة الملك سعود قديمًا"
+                  fill
+                  className="object-cover"
+                />
+              </div>
+              <figcaption className="bg-emerald-900 py-2.5 text-center text-sm font-black text-white">
+                📷 مبنى جامعة الملك سعود قديمًا (ص ٩٣)
+              </figcaption>
+            </figure>
+            <figure className="overflow-hidden rounded-3xl border-2 border-emerald-900/10 bg-white shadow-md">
+              <div className="relative h-56">
+                <SafeImage
+                  src="/images/ksu-modern.jpg"
+                  alt="مبنى جامعة الملك سعود حديثًا"
+                  fill
+                  className="object-cover"
+                />
+              </div>
+              <figcaption className="bg-emerald-700 py-2.5 text-center text-sm font-black text-white">
+                🏛️ مبنى جامعة الملك سعود حديثًا (ص ٩٣)
+              </figcaption>
+            </figure>
+          </div>
           <TeacherNotes section="activity1" />
           <ChoiceActivity
             id="activity1"
@@ -1263,13 +1292,13 @@ export default function LessonPage() {
             imgMain="/images/irrigation.jpg"
             imgCaption="مشروع الري والصرف بالأحساء — من إنجازات الملك فيصل"
             gallery={[
-              { src: "/images/irrigation.jpg", caption: "قنوات الري في واحة الأحساء" },
+              { src: "/images/irrigation.jpg", caption: "مشروع الري والصرف بالأحساء (ص ٩٥)" },
               {
-                src: "https://images.pexels.com/photos/37601393/pexels-photo-37601393.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=627&w=1200",
-                caption: "ميناء جدة الإسلامي على البحر الأحمر",
+                src: "/images/jeddah-port.jpg",
+                caption: "افتتاح ميناء جدة الإسلامي على البحر الأحمر",
               },
               {
-                src: "https://images.pexels.com/photos/37985192/pexels-photo-37985192.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=627&w=1200",
+                src: "/images/palms.jpg",
                 caption: "نخيل الأحساء: ثمرة تطوير الزراعة",
               },
             ]}
@@ -1277,6 +1306,20 @@ export default function LessonPage() {
         </section>
 
         <section id="act2" className="mt-8 scroll-mt-32 space-y-5">
+          {/* صورة الكتاب المدرسي ص ٩٥: مشروع الري والصرف بالأحساء */}
+          <figure className="overflow-hidden rounded-3xl border-2 border-amber-900/10 bg-white shadow-md">
+            <div className="relative h-60 sm:h-72">
+              <SafeImage
+                src="/images/irrigation.jpg"
+                alt="مشروع الري والصرف بالأحساء"
+                fill
+                className="object-cover"
+              />
+            </div>
+            <figcaption className="bg-emerald-900 py-2.5 text-center text-sm font-black text-white">
+              💧 مشروع الري والصرف بالأحساء — من أبرز إنجازات الملك فيصل بن عبدالعزيز (ص ٩٥)
+            </figcaption>
+          </figure>
           <TeacherNotes section="activity2" />
           <div className="rounded-3xl border-2 border-amber-200 bg-amber-50 p-4 text-center font-bold text-amber-900">
             🧮 مهارة حسابية: مدة حكم الملك فيصل = سنة الوفاة ١٣٩٥هـ − سنة تولي الحكم ١٣٨٤هـ

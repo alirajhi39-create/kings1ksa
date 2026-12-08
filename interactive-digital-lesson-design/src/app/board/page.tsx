@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import SafeImage from "@/components/SafeImage";
 import {
   Crown,
   Home,
@@ -107,22 +107,49 @@ export default function BoardPage() {
           ))}
         </div>
       </div>
-      <div className="relative min-h-96 overflow-hidden rounded-3xl">
-        <Image
-          src={
-            data === SAUD
-              ? "https://images.pexels.com/photos/35332382/pexels-photo-35332382.jpeg?auto=compress&cs=tinysrgb&fit=crop&h=627&w=1200"
-              : "/images/irrigation.jpg"
-          }
-          alt=""
-          fill
-          className="object-cover"
-        />
-        <span className="absolute bottom-4 right-4 rounded-full bg-black/55 px-4 py-1.5 font-bold backdrop-blur">
-          {data === SAUD
-            ? "توسعة الحرمين الشريفين في عهده"
-            : "مشروع الري والصرف بالأحساء في عهده"}
-        </span>
+      <div className="grid gap-4">
+        <div className="relative min-h-64 overflow-hidden rounded-3xl shadow-lg">
+          <SafeImage
+            src={data === SAUD ? "/images/makkah.jpg" : "/images/irrigation.jpg"}
+            alt={
+              data === SAUD
+                ? "توسعة الحرمين الشريفين في عهد الملك سعود"
+                : "مشروع الري والصرف بالأحساء في عهد الملك فيصل"
+            }
+            fill
+            className="object-cover"
+            priority
+          />
+          <span className="absolute bottom-3 right-3 rounded-full bg-black/65 px-4 py-1.5 text-sm font-bold backdrop-blur">
+            {data === SAUD
+              ? "توسعة الحرمين الشريفين في عهده"
+              : "مشروع الري والصرف بالأحساء في عهده"}
+          </span>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div className="relative h-44 overflow-hidden rounded-2xl shadow">
+            <SafeImage
+              src={data === SAUD ? "/images/ksu-old.jpg" : "/images/jeddah-port.jpg"}
+              alt={data === SAUD ? "مبنى جامعة الملك سعود قديمًا" : "ميناء جدة الإسلامي"}
+              fill
+              className="object-cover"
+            />
+            <span className="absolute inset-x-0 bottom-0 bg-black/65 py-1 text-center text-xs font-bold">
+              {data === SAUD ? "مبنى جامعة الملك سعود قديمًا" : "افتتاح ميناء جدة الإسلامي"}
+            </span>
+          </div>
+          <div className="relative h-44 overflow-hidden rounded-2xl shadow">
+            <SafeImage
+              src={data === SAUD ? "/images/ksu-modern.jpg" : "/images/palms.jpg"}
+              alt={data === SAUD ? "مبنى جامعة الملك سعود حديثًا" : "تطوير الزراعة في الأحساء"}
+              fill
+              className="object-cover"
+            />
+            <span className="absolute inset-x-0 bottom-0 bg-black/65 py-1 text-center text-xs font-bold">
+              {data === SAUD ? "مبنى جامعة الملك سعود حديثًا" : "تطوير الزراعة في الأحساء"}
+            </span>
+          </div>
+        </div>
       </div>
     </div>
   );

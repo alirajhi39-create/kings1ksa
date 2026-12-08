@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import SafeImage from "@/components/SafeImage";
 import {
   Crown,
   LogIn,
@@ -83,11 +83,12 @@ export default function LoginPage() {
         <div className="grid overflow-hidden rounded-[2rem] bg-white shadow-2xl lg:grid-cols-2">
           {/* الجانب التعريفي */}
           <div className="relative min-h-72 bg-emerald-950 text-white">
-            <Image
+            <SafeImage
               src="/images/masmak.jpg"
               alt="قصر المصمك"
               fill
               className="object-cover opacity-40"
+              priority
             />
             <div className="relative flex h-full flex-col justify-between p-7">
               <span className="inline-flex w-fit items-center gap-2 rounded-full bg-amber-400 px-4 py-1.5 text-sm font-black text-amber-950">

@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import Image from "next/image";
+import SafeImage from "@/components/SafeImage";
 import { BookOpen, Trophy, MonitorPlay, LayoutDashboard, Target, Lightbulb, Users, Map, Sparkles, Crown, ArrowLeft, Megaphone, ClipboardList, Puzzle, Timer, MessageCircleQuestion, LogOut, Eye, GitBranch } from "lucide-react";
 import { KINGS } from "@/lib/lesson-data";
 import { fetchControls, syncSoundFromControls, type Controls } from "@/lib/student";
@@ -49,7 +49,7 @@ export default function HomePage() {
     <div>
       {/* البطل */}
       <section className="relative overflow-hidden bg-emerald-950 text-white">
-        <Image src="/images/masmak.jpg" alt="قصر المصمك التاريخي في الرياض" fill className="object-cover opacity-35" priority />
+        <SafeImage src="/images/masmak.jpg" alt="قصر المصمك التاريخي في الرياض" fill className="object-cover opacity-35" priority />
         <div className="pattern-dark absolute inset-0" />
         <div className="relative mx-auto max-w-7xl px-4 py-14 sm:py-20">
           <div className="max-w-3xl">
