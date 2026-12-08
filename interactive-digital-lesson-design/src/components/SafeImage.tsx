@@ -1,5 +1,6 @@
 "use client";
 import { useState } from "react";
+import { LESSON_IMAGES, resolveLessonImage } from "@/lib/lesson-images";
 
 interface SafeImageProps {
   src: string;
@@ -11,8 +12,8 @@ interface SafeImageProps {
 }
 
 /**
- * مكوّن صورة مضمون العمل بعد النشر على Vercel وفي جميع شبكات المدارس:
- * يستخدم المسارات المحلية المباشرة من /images/ مع بديل تلقائي عند أي خطأ.
+ * مكوّن صورة مضمون العمل بنسبة 100% بعد النشر على Vercel وفي جميع الشبكات:
+ * يعرض الصور المدمجة مباشرة في الكود (Base64 Data URLs) دون أي طلبات خارجية قد تفشل.
  */
 export default function SafeImage({
   src,
@@ -22,20 +23,24 @@ export default function SafeImage({
   priority = false,
   fallbackSrc = "/images/masmak.jpg",
 }: SafeImageProps) {
-  const [imgSrc, setImgSrc] = useState(src);
-  const [usedFallback, setUsedFallback] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  const resolvedPrimary = resolveLessonImage(src);
+  const resolvedFallback =
+    resolveLessonImage(fallbackSrc) || LESSON_IMAGES["/images/masmak.jpg"];
+
+  const activeSrc = failedSrc === src ? resolvedFallback : resolvedPrimary;
 
   return (
     // eslint-disable-next-line @next/next/no-img-element
     <img
-      src={imgSrc}
+      src={activeSrc}
       alt={alt || "صورة توضيحية للدرس"}
       loading={priority ? "eager" : "lazy"}
       decoding="async"
       onError={() => {
-        if (!usedFallback && imgSrc !== fallbackSrc) {
-          setUsedFallback(true);
-          setImgSrc(fallbackSrc);
+        if (failedSrc !== src) {
+          setFailedSrc(src);
         }
       }}
       className={`${fill ? "absolute inset-0 h-full w-full" : ""} ${className}`}

@@ -10,6 +10,16 @@ const nextConfig: NextConfig = {
       },
     ],
   },
+  async rewrites() {
+    return {
+      fallback: [
+        {
+          source: "/images/:name",
+          destination: "/api/images/:name",
+        },
+      ],
+    };
+  },
 };
 
 export default nextConfig;
