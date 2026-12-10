@@ -3,8 +3,16 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import SafeImage from "@/components/SafeImage";
 import { BookOpen, Trophy, MonitorPlay, LayoutDashboard, Target, Lightbulb, Users, Map, Sparkles, Crown, ArrowLeft, Megaphone, ClipboardList, Puzzle, Timer, MessageCircleQuestion, LogOut, Eye, GitBranch } from "lucide-react";
-import { KINGS } from "@/lib/lesson-data";
-import { fetchControls, syncSoundFromControls, type Controls } from "@/lib/student";
+import { useRouter } from "next/navigation";
+import { CLASS_SECTIONS, KINGS } from "@/lib/lesson-data";
+import {
+  fetchControls,
+  getStudent,
+  saveStudent,
+  syncSoundFromControls,
+  type Controls,
+  type StudentIdentity,
+} from "@/lib/student";
 import { playClick, playStart } from "@/lib/sounds";
 
 const OBJECTIVES = [
@@ -36,14 +44,44 @@ const PLAN = [
 ];
 
 export default function HomePage() {
+  const router = useRouter();
   const [controls, setControls] = useState<Controls | null>(null);
+  const [student, setStudent] = useState<StudentIdentity | null>(null);
+  const [nameInput, setNameInput] = useState("");
+  const [clsInput, setClsInput] = useState<string>("سادس أ");
+  const [joining, setJoining] = useState(false);
 
   useEffect(() => {
-    const load = async () => { const c = await fetchControls(); setControls(c); syncSoundFromControls(c); };
-    load();
-    const t = setInterval(load, 10000);
+    const s = getStudent();
+    setStudent(s);
+    if (s) {
+      setNameInput(s.name);
+      setClsInput(s.classSection);
+    }
+    const load = async () => {
+      const c = await fetchControls();
+      setControls(c);
+      syncSoundFromControls(c);
+      if (c?.activeClassSection && c.activeClassSection !== "الكل" && !s) {
+        setClsInput(c.activeClassSection);
+      }
+    };
+    void load();
+    const t = setInterval(load, 8000);
     return () => clearInterval(t);
   }, []);
+
+  const handleDirectStart = async (targetPath: "/lesson" | "/competition") => {
+    const cleanName = nameInput.trim();
+    if (cleanName.length < 2) return;
+    setJoining(true);
+    playStart();
+    saveStudent(
+      { name: cleanName, classSection: clsInput },
+      targetPath === "/competition" ? "دخل المسابقة الحية" : "دخل الدرس التفاعلي مباشرة"
+    );
+    router.push(targetPath);
+  };
 
   return (
     <div>
@@ -58,7 +96,56 @@ export default function HomePage() {
             <p className="mt-4 text-lg leading-9 text-emerald-50/90">
               تتميز المملكة بأن فيها الأسرة المالكة (آل سعود) التي تحكم بالشريعة الإسلامية، وتعمل لتنمية البلاد ورُقيّها، وخدمة الإسلام والمسلمين والحرمين الشريفين. رحلة تفاعلية مشوّقة مع أنشطة ومسابقة حية وتقارير تقدم فورية.
             </p>
-            <div className="mt-7 flex flex-wrap gap-3">
+            {/* بطاقة الربط المباشر الفوري بالطالب والمعلم عند دخول الدرس */}
+            <div className="mt-6 rounded-3xl border border-white/20 bg-white/10 p-4 backdrop-blur-md sm:p-5">
+              <p className="text-sm font-black text-amber-300">
+                📡 الدخول والربط المباشر بلوحة المعلم (اكتب اسمك واختر شعبتك وابدأ فورًا):
+              </p>
+              <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                <input
+                  value={nameInput}
+                  onChange={(e) => setNameInput(e.target.value)}
+                  placeholder="اكتب اسمك الثلاثي هنا…"
+                  className="min-w-52 flex-1 rounded-2xl bg-white px-4 py-3 text-sm font-black text-emerald-950 placeholder:text-slate-400 outline-none ring-2 ring-transparent focus:ring-amber-400"
+                />
+                <div className="flex gap-1.5">
+                  {CLASS_SECTIONS.map((c) => (
+                    <button
+                      type="button"
+                      key={c}
+                      onClick={() => {
+                        setClsInput(c);
+                        playClick();
+                      }}
+                      className={`rounded-2xl px-4 py-3 text-sm font-black transition ${
+                        clsInput === c
+                          ? "bg-amber-400 text-amber-950 shadow"
+                          : "bg-emerald-900/80 text-white hover:bg-emerald-800"
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  disabled={nameInput.trim().length < 2 || joining}
+                  onClick={() => void handleDirectStart("/lesson")}
+                  className="flex items-center gap-2 rounded-2xl bg-amber-400 px-6 py-3 font-black text-amber-950 shadow-lg transition hover:bg-amber-300 disabled:opacity-45"
+                >
+                  <BookOpen className="size-5" />{" "}
+                  {joining ? "جارٍ الربط…" : "دخول الدرس والربط بالمعلم"}
+                </button>
+              </div>
+              {student && (
+                <p className="mt-2 text-xs font-bold text-emerald-200">
+                  ✅ أنت مرتبط حاليًا باسم:{" "}
+                  <strong className="text-amber-300">{student.name}</strong> ({student.classSection})
+                </p>
+              )}
+            </div>
+
+            <div className="mt-5 flex flex-wrap gap-3">
               <Link href="/lesson" onClick={playStart} className="flex items-center gap-2 rounded-2xl bg-amber-400 px-6 py-3.5 font-black text-amber-950 shadow-lg transition hover:-translate-y-0.5 hover:bg-amber-300"><BookOpen className="size-5" /> ابدأ الدرس التفاعلي</Link>
               <Link href="/competition" onClick={playClick} className="flex items-center gap-2 rounded-2xl bg-white/10 px-6 py-3.5 font-black text-white ring-1 ring-white/40 backdrop-blur transition hover:bg-white/20"><Trophy className="size-5" /> ادخل المسابقة</Link>
               <Link href="/board" onClick={playClick} className="flex items-center gap-2 rounded-2xl bg-white/10 px-6 py-3.5 font-black text-white ring-1 ring-white/40 backdrop-blur transition hover:bg-white/20"><MonitorPlay className="size-5" /> عرض السبورة</Link>

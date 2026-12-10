@@ -114,6 +114,7 @@ interface RegisteredStudent {
 }
 
 const LESSON_STATIONS: { id: string; short: string; title: string }[] = [
+  { id: "intro-entry", short: "دخول", title: "دخول الدرس والتهيئة" },
   { id: "saud-read", short: "سعود", title: "قراءة إنجازات الملك سعود" },
   { id: "activity1", short: "نشاط ١", title: "نشاط ١: الملك سعود" },
   { id: "fill-saud", short: "فراغات ١", title: "أكمل الفراغات: الملك سعود" },
@@ -326,18 +327,19 @@ export default function TeacherPage() {
       }
     >();
 
-    // ١) الطلاب المسجلون عبر بوابة الدخول
+    // ١) الطلاب المسجلون والمرتبطون مباشرة عند دخول الدرس
     for (const r of registered) {
       const k = `${r.studentName.trim()}|${r.classSection.trim()}`;
       if (!map.has(k)) {
+        const isReset = (r.currentActivity || "").includes("تصفير");
         map.set(k, {
           key: k,
           name: r.studentName.trim(),
           cls: r.classSection.trim(),
           attempts: 0,
           pctSum: 0,
-          done: new Set<string>(),
-          stationScores: {},
+          done: isReset ? new Set<string>() : new Set<string>(["intro-entry"]),
+          stationScores: isReset ? {} : { "intro-entry": { score: 1, total: 1 } },
           last: r.lastLoginAt,
           quizBest: 0,
           compBest: null,

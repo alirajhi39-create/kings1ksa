@@ -73,7 +73,50 @@ export function saveStudent(s: StudentIdentity, currentActivity = "دخل الد
     document.cookie = `${STUDENT_COOKIE}=${value}; expires=${expires}; path=/; SameSite=Lax`;
   } catch {}
   window.dispatchEvent(new Event("student-changed"));
-  void sendStudentHeartbeat(currentActivity, clean);
+  void connectStudentToLesson(clean, currentActivity);
+}
+
+/**
+ * ربط فوري ومباشر للطالب عند دخوله للدرس:
+ * يسجل حضوره وجهازه في جدول الطلاب + يسجل محطة دخول الدرس والتهيئة في جدول التقدم
+ * ليظهر فورًا في لوحة المعلم بنسبة تقدم وحالة اتصال حية.
+ */
+export async function connectStudentToLesson(
+  student?: StudentIdentity | null,
+  activityLabel = "متصل الآن في الدرس التفاعلي"
+) {
+  const s = student || getStudent();
+  if (!s?.name) return;
+  const deviceInfo = detectDeviceLabel();
+  try {
+    await Promise.all([
+      fetch("/api/students/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          studentName: s.name,
+          classSection: s.classSection,
+          currentActivity: activityLabel,
+          deviceInfo,
+        }),
+      }),
+      fetch("/api/attempts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          studentName: s.name,
+          classSection: s.classSection,
+          activityId: "intro-entry",
+          activityTitle: "دخول الدرس والتهيئة",
+          activityType: "تهيئة",
+          score: 1,
+          total: 1,
+          deviceInfo,
+        }),
+      }),
+    ]);
+    window.dispatchEvent(new CustomEvent("attempt-submitted", { detail: "intro-entry" }));
+  } catch {}
 }
 
 export function logoutStudent() {

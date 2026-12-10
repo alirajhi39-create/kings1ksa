@@ -21,14 +21,24 @@ import {
   Star,
   CheckCircle2,
 } from "lucide-react";
-import { CLASS_SECTIONS, KINGS, SAUD, FAISAL, FINAL_QUIZ, shuffle } from "@/lib/lesson-data";
+import {
+  BOARD_SECTIONS,
+  CLASS_SECTIONS,
+  KINGS,
+  SAUD,
+  FAISAL,
+  FINAL_QUIZ,
+  shuffle,
+} from "@/lib/lesson-data";
 import {
   getStudent,
   saveStudent,
+  connectStudentToLesson,
   sendStudentHeartbeat,
   submitAttempt,
   fetchControls,
   syncSoundFromControls,
+  type Controls,
   type StudentIdentity,
 } from "@/lib/student";
 import {
@@ -44,6 +54,7 @@ import TeacherNotes from "@/components/TeacherNotes";
 import Confetti from "@/components/Confetti";
 
 export const LESSON_ACTIVITY_IDS = [
+  "intro-entry",
   "saud-read",
   "activity1",
   "fill-saud",
@@ -867,6 +878,8 @@ export default function LessonPage() {
   const student = useStudentName();
   const [quickName, setQuickName] = useState("");
   const [quickCls, setQuickCls] = useState<string>("سادس أ");
+  const [controls, setControls] = useState<Controls | null>(null);
+  const [activeSectionLabel, setActiveSectionLabel] = useState("التهيئة");
   const [done, setDone] = useState<Set<string>>(new Set());
   const [lastSynced, setLastSynced] = useState<string>("");
   const [quizAnswers, setQuizAnswers] = useState<Record<number, string>>({});
@@ -880,33 +893,63 @@ export default function LessonPage() {
     0
   );
   const quizRef = useRef<HTMLDivElement>(null);
+  const currentSecRef = useRef<string>("التهيئة");
 
   useEffect(() => {
     try {
       const raw = window.localStorage.getItem("kings-done");
       if (raw) setDone(new Set(JSON.parse(raw)));
     } catch {}
-    const load = async () => syncSoundFromControls(await fetchControls());
+    const load = async () => {
+      const c = await fetchControls();
+      setControls(c);
+      syncSoundFromControls(c);
+      if (c?.activeClassSection && c.activeClassSection !== "الكل") {
+        setQuickCls(c.activeClassSection);
+      }
+    };
     void load();
     const onAttempt = () =>
       setLastSynced(
         new Date().toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })
       );
     window.addEventListener("attempt-submitted", onAttempt);
-    const t = setInterval(load, 10000);
+    const t = setInterval(load, 5000);
     return () => {
       clearInterval(t);
       window.removeEventListener("attempt-submitted", onAttempt);
     };
   }, []);
 
-  // استرجاع الأنشطة السابقة للطالب من الخادم ومزامنة دخوله للدرس وإرسال نبضة حية للمعلم
+  // ربط مباشر فوري عند دخول الطالب للدرس + مزامنة القسم الحالي مع لوحة المعلم
   useEffect(() => {
     if (!student) return;
-    void sendStudentHeartbeat("يتصفح الدرس التفاعلي", student);
+    // ١) ربط فوري بمجرد دخول الدرس وتسجيل محطة التهيئة
+    void connectStudentToLesson(
+      student,
+      `متصل الآن في الدرس (${currentSecRef.current})`
+    );
+    setDone((prev) => {
+      const n = new Set(prev);
+      n.add("intro-entry");
+      try {
+        window.localStorage.setItem("kings-done", JSON.stringify([...n]));
+      } catch {}
+      return n;
+    });
+    setLastSynced(
+      new Date().toLocaleTimeString("ar-SA", { hour: "2-digit", minute: "2-digit" })
+    );
+
+    // ٢) نبضة اتصال مستمرة كل ١٠ ثوانٍ إلى لوحة المعلم
     const hb = setInterval(() => {
-      void sendStudentHeartbeat("يتصفح الدرس التفاعلي", student);
-    }, 15000);
+      void sendStudentHeartbeat(
+        `يتصفح الدرس: ${currentSecRef.current}`,
+        student
+      );
+    }, 10000);
+
+    // ٣) استرجاع المحطات المنجزة سابقًا من الخادم
     fetch("/api/attempts", { cache: "no-store" })
       .then((r) => r.json())
       .then((rows) => {
@@ -918,14 +961,52 @@ export default function LessonPage() {
         if (mine.length > 0) {
           setDone((prev) => {
             const next = new Set(prev);
+            next.add("intro-entry");
             mine.forEach((a: { activityId: string }) => next.add(a.activityId));
-            window.localStorage.setItem("kings-done", JSON.stringify([...next]));
+            try {
+              window.localStorage.setItem("kings-done", JSON.stringify([...next]));
+            } catch {}
             return next;
           });
         }
       })
       .catch(() => {});
     return () => clearInterval(hb);
+  }, [student]);
+
+  // تتبع تلقائي للقسم الذي يقرؤه الطالب أثناء التمرير وإرساله للمعلم لحظيًا
+  useEffect(() => {
+    if (!student || typeof IntersectionObserver === "undefined") return;
+    const sectionMap: Record<string, string> = {
+      intro: "قسم التهيئة",
+      saud: "قسم الملك سعود",
+      act1: "نشاط (١) الملك سعود",
+      faisal: "قسم الملك فيصل",
+      act2: "نشاط (٢) الملك فيصل",
+      games: "ألعاب التعلم والمطابقة",
+      quiz: "التقويم الختامي",
+      "exit-ticket": "بطاقة الخروج",
+    };
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const label = sectionMap[entry.target.id];
+            if (label && currentSecRef.current !== label) {
+              currentSecRef.current = label;
+              setActiveSectionLabel(label);
+              void sendStudentHeartbeat(`في الدرس: ${label}`, student);
+            }
+          }
+        }
+      },
+      { threshold: 0.35 }
+    );
+    Object.keys(sectionMap).forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) obs.observe(el);
+    });
+    return () => obs.disconnect();
   }, [student]);
 
   const markDone = (id: string) =>
@@ -1002,16 +1083,21 @@ export default function LessonPage() {
               <p className="mt-1.5 flex flex-wrap items-center gap-2 text-sm font-bold text-emerald-100/90">
                 {student ? (
                   <>
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700/80 px-3 py-1 text-xs font-black text-emerald-100 ring-1 ring-emerald-400/40">
-                      <CheckCircle2 className="size-4 text-emerald-300" /> متصل بلوحة المعلم
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-700/90 px-3 py-1 text-xs font-black text-emerald-100 ring-1 ring-emerald-400/50">
+                      <span className="size-2 animate-ping rounded-full bg-emerald-300" />
+                      <CheckCircle2 className="size-4 text-emerald-300" /> مرتبط مباشرة
+                      بلوحة المعلم
                     </span>
                     <span>
                       الطالب: <strong className="text-amber-300">{student.name}</strong> •{" "}
                       {student.classSection}
                     </span>
+                    <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs text-amber-200">
+                      القسم الحالي: {activeSectionLabel}
+                    </span>
                     {lastSynced && (
                       <span className="text-xs text-emerald-300">
-                        (آخر إرسال للتقدم: {lastSynced})
+                        (متزامن: {lastSynced})
                       </span>
                     )}
                   </>
@@ -1054,55 +1140,117 @@ export default function LessonPage() {
             ))}
           </nav>
 
-          {/* تسجيل دخول فوري من داخل الدرس إذا فتح الطالب الدرس من جهاز جديد */}
-          {!student && (
+          {/* شريط التزامن الحي مع شريحة المعلم والمسابقة */}
+          {controls && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-white/10 px-4 py-2.5 text-xs font-black ring-1 ring-white/15">
+              <span>
+                🖥️ الشريحة المعروضة عند المعلم الآن:{" "}
+                <strong className="text-amber-300">
+                  {BOARD_SECTIONS.find((b) => b.id === controls.boardSection)?.label ||
+                    "التهيئة"}
+                </strong>
+              </span>
+              <div className="flex flex-wrap gap-2">
+                {controls.boardSection === "competition" ||
+                controls.competitionStatus === "live" ? (
+                  <Link
+                    href="/competition"
+                    onClick={playClick}
+                    className="rounded-xl bg-amber-400 px-3 py-1.5 text-amber-950 shadow hover:bg-amber-300"
+                  >
+                    🏆 المسابقة مفتوحة الآن — اضغط للمشاركة
+                  </Link>
+                ) : null}
+                <a
+                  href={`#${
+                    controls.boardSection === "activity1"
+                      ? "act1"
+                      : controls.boardSection === "activity2"
+                      ? "act2"
+                      : controls.boardSection
+                  }`}
+                  onClick={playClick}
+                  className="rounded-xl bg-emerald-600 px-3 py-1.5 text-white hover:bg-emerald-500"
+                >
+                  انتقل لشريحة المعلم ↙
+                </a>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* نافذة الربط المباشر التلقائية عند دخول الطالب للدرس لأول مرة */}
+        {!student && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/75 p-4 backdrop-blur-sm">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 if (quickName.trim().length < 2) return;
                 saveStudent(
                   { name: quickName.trim(), classSection: quickCls },
-                  "دخل الدرس التفاعلي"
+                  "دخل الدرس التفاعلي ومرتبط مباشرة"
                 );
                 playCelebrate();
               }}
-              className="mt-4 flex flex-wrap items-center gap-2 rounded-2xl bg-amber-400 p-3.5 text-amber-950 shadow"
+              className="animate-pop w-full max-w-md overflow-hidden rounded-3xl bg-white shadow-2xl"
             >
-              <span className="text-sm font-black">
-                👋 سجّل اسمك هنا ليظهر تقدمك عند المعلم من أي جهاز:
-              </span>
-              <input
-                value={quickName}
-                onChange={(e) => setQuickName(e.target.value)}
-                placeholder="اكتب اسمك الثلاثي…"
-                className="min-w-48 flex-1 rounded-xl bg-white px-3 py-2 text-sm font-black text-emerald-950 outline-none"
-              />
-              <div className="flex gap-1">
-                {CLASS_SECTIONS.map((c) => (
-                  <button
-                    type="button"
-                    key={c}
-                    onClick={() => setQuickCls(c)}
-                    className={`rounded-xl px-3 py-2 text-xs font-black ${
-                      quickCls === c
-                        ? "bg-emerald-800 text-white"
-                        : "bg-white/80 text-amber-950"
-                    }`}
-                  >
-                    {c}
-                  </button>
-                ))}
+              <div className="bg-emerald-900 p-6 text-center text-white">
+                <span className="mx-auto grid size-14 place-items-center rounded-2xl bg-amber-400 text-amber-950 shadow">
+                  <Crown className="size-8" />
+                </span>
+                <h2 className="mt-3 text-xl font-black">
+                  الربط المباشر بالدرس ولوحة المعلم
+                </h2>
+                <p className="mt-1 text-xs font-bold text-emerald-200">
+                  اكتب اسمك واختر شعبتك ليرتبط جهازك مباشرة بمعلمك ويُحفظ تقدمك لحظيًا
+                </p>
               </div>
-              <button
-                type="submit"
-                disabled={quickName.trim().length < 2}
-                className="rounded-xl bg-emerald-900 px-4 py-2 text-sm font-black text-white shadow disabled:opacity-40"
-              >
-                ربط جهازي بالمعلم
-              </button>
+              <div className="p-6">
+                <label className="block text-sm font-extrabold text-emerald-950">
+                  اسم الطالب الثلاثي
+                </label>
+                <input
+                  value={quickName}
+                  onChange={(e) => setQuickName(e.target.value)}
+                  placeholder="مثال: محمد عبدالله السبيعي"
+                  autoFocus
+                  className="mt-1.5 w-full rounded-2xl border-2 border-slate-200 px-4 py-3 font-black text-emerald-950 outline-none focus:border-emerald-600"
+                />
+
+                <label className="mt-4 block text-sm font-extrabold text-emerald-950">
+                  الشعبة الدراسية
+                </label>
+                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                  {CLASS_SECTIONS.map((c) => (
+                    <button
+                      type="button"
+                      key={c}
+                      onClick={() => {
+                        setQuickCls(c);
+                        playClick();
+                      }}
+                      className={`rounded-2xl border-2 py-3 text-sm font-black transition ${
+                        quickCls === c
+                          ? "border-emerald-600 bg-emerald-600 text-white shadow"
+                          : "border-slate-200 bg-slate-50 text-slate-700"
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={quickName.trim().length < 2}
+                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 py-3.5 text-base font-black text-white shadow-lg hover:bg-emerald-600 disabled:opacity-40"
+                >
+                  <CheckCircle2 className="size-5" /> دخول الدرس والربط المباشر بالمعلم
+                </button>
+              </div>
             </form>
-          )}
-        </div>
+          </div>
+        )}
 
         {/* التهيئة */}
         <section id="intro" className="mt-8 scroll-mt-32">
