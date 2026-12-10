@@ -61,6 +61,7 @@ const STATEMENTS = [
   `ALTER TABLE lesson_controls ADD COLUMN IF NOT EXISTS active_class_section text NOT NULL DEFAULT 'الكل'`,
   `ALTER TABLE lesson_controls ADD COLUMN IF NOT EXISTS slide_voice_auto_play boolean NOT NULL DEFAULT true`,
   `ALTER TABLE lesson_controls ADD COLUMN IF NOT EXISTS slide_voice_show_bar boolean NOT NULL DEFAULT true`,
+  `ALTER TABLE lesson_controls ADD COLUMN IF NOT EXISTS slide_scripts jsonb`,
   `ALTER TABLE lesson_controls ADD COLUMN IF NOT EXISTS voice_command text NOT NULL DEFAULT 'idle'`,
   `ALTER TABLE lesson_controls ADD COLUMN IF NOT EXISTS voice_command_section text NOT NULL DEFAULT 'intro'`,
   `ALTER TABLE lesson_controls ADD COLUMN IF NOT EXISTS voice_command_at text NOT NULL DEFAULT ''`,

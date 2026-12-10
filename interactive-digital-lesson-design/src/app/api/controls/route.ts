@@ -4,6 +4,12 @@ import { db } from "@/db";
 import { competitionEntries, lessonControls } from "@/db/schema";
 import { ensureDb } from "@/db/ensure";
 
+export interface SlideScriptOverride {
+  title?: string;
+  text?: string;
+  audioData?: string | null;
+}
+
 export async function ensureControls() {
   await ensureDb();
   await db
@@ -25,7 +31,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   const body = await req.json();
-  await ensureControls();
+  const current = await ensureControls();
 
   const patch: Partial<typeof lessonControls.$inferInsert> = { updatedAt: new Date() };
 
@@ -92,6 +98,34 @@ export async function POST(req: Request) {
   if (body.boardSection !== undefined) patch.boardSection = String(body.boardSection);
   if (body.slideVoiceAutoPlay !== undefined) patch.slideVoiceAutoPlay = !!body.slideVoiceAutoPlay;
   if (body.slideVoiceShowBar !== undefined) patch.slideVoiceShowBar = !!body.slideVoiceShowBar;
+
+  // حفظ أو تعديل أو استعادة التعليق الصوتي الأساسي لأي شريحة من الشرائح الثمان
+  if (body.slideScripts !== undefined) {
+    patch.slideScripts = body.slideScripts;
+  } else if (body.updateSlideScript) {
+    const { section, title, text, audioData, reset } = body.updateSlideScript as {
+      section: string;
+      title?: string;
+      text?: string;
+      audioData?: string | null;
+      reset?: boolean;
+    };
+    const existingMap = {
+      ...((current?.slideScripts as Record<string, SlideScriptOverride> | null) || {}),
+    };
+    if (reset) {
+      delete existingMap[section];
+    } else if (section) {
+      existingMap[section] = {
+        title: title !== undefined ? String(title).slice(0, 160) : existingMap[section]?.title,
+        text: text !== undefined ? String(text).slice(0, 2000) : existingMap[section]?.text,
+        audioData:
+          audioData !== undefined ? (audioData ? String(audioData) : null) : existingMap[section]?.audioData,
+      };
+    }
+    patch.slideScripts = existingMap;
+  }
+
   if (body.voiceCommand !== undefined) {
     patch.voiceCommand = String(body.voiceCommand);
     patch.voiceCommandSection = String(body.voiceCommandSection || body.boardSection || "intro");

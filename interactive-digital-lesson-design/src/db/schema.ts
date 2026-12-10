@@ -76,6 +76,7 @@ export const lessonControls = pgTable("lesson_controls", {
   boardSection: text("board_section").notNull().default("intro"),
   slideVoiceAutoPlay: boolean("slide_voice_auto_play").notNull().default(true),
   slideVoiceShowBar: boolean("slide_voice_show_bar").notNull().default(true),
+  slideScripts: jsonb("slide_scripts"), // تعديلات المعلم على التعليق الصوتي الأساسي لجميع الشرائح
   voiceCommand: text("voice_command").notNull().default("idle"), // idle | play | stop
   voiceCommandSection: text("voice_command_section").notNull().default("intro"),
   voiceCommandAt: text("voice_command_at").notNull().default(""),

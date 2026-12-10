@@ -29,7 +29,21 @@ export default function TeacherNotes({
   const lastCmdAtRef = useRef<string>("");
   const autoPlayedSlideRef = useRef<string>("");
 
-  const builtIn = SLIDE_VOICE_SCRIPTS[section];
+  const defaultSlideScript = SLIDE_VOICE_SCRIPTS[section];
+  const customSlideOverride = controls?.slideScripts?.[section];
+
+  const activeSlideScript = defaultSlideScript
+    ? {
+        title: customSlideOverride?.title?.trim() || defaultSlideScript.title,
+        text: customSlideOverride?.text?.trim() || defaultSlideScript.text,
+        audioData: customSlideOverride?.audioData || null,
+        isCustomized: !!(
+          customSlideOverride?.title ||
+          customSlideOverride?.text ||
+          customSlideOverride?.audioData
+        ),
+      }
+    : null;
 
   const stopAll = useCallback(() => {
     stopSpeaking();
@@ -41,9 +55,30 @@ export default function TeacherNotes({
   }, []);
 
   const playSlideCommentary = useCallback(
-    (customNotes: VoiceNote[]) => {
+    (
+      customNotes: VoiceNote[],
+      overrideScript?: {
+        title: string;
+        text: string;
+        audioData: string | null;
+      } | null
+    ) => {
       stopAll();
-      // إذا أضاف المعلم تسجيلاً صوتيًا منشورًا لهذه الشريحة نشغّله أولًا
+      const slideScript = overrideScript ?? activeSlideScript;
+
+      // ١) إذا خصص المعلم تسجيلاً صوتيًا مباشرًا للشريحة نفسها نشغله أولًا
+      if (slideScript?.audioData) {
+        try {
+          const a = new Audio(slideScript.audioData);
+          audioRef.current = a;
+          setPlayingKey("slide-default");
+          a.onended = () => setPlayingKey(null);
+          void a.play().catch(() => setPlayingKey(null));
+          return;
+        } catch {}
+      }
+
+      // ٢) أو إذا أضاف المعلم ملاحظة صوتية مسجلة لهذه الشريحة نشغلها
       const withAudio = customNotes.find((n) => n.audioData);
       if (withAudio && withAudio.audioData) {
         try {
@@ -55,12 +90,12 @@ export default function TeacherNotes({
           return;
         } catch {}
       }
-      // أو نقرأ تعليق المعلم النصي إن وجد، وإلا نقرأ التعليق الصوتي الافتراضي للشريحة
-      const firstCustom = customNotes[0];
-      const textToSpeak = firstCustom
-        ? `${firstCustom.title}. ${firstCustom.body || builtIn?.text || ""}`
-        : builtIn
-        ? `${builtIn.title}. ${builtIn.text}`
+
+      // ٣) أو نقرأ النص الصوتي المعتمد للشريحة (سواء المعدّل من المعلم أو الافتراضي)
+      const textToSpeak = slideScript
+        ? `${slideScript.title}. ${slideScript.text}`
+        : customNotes[0]
+        ? `${customNotes[0].title}. ${customNotes[0].body}`
         : "";
       if (!textToSpeak) return;
       setPlayingKey("slide-default");
@@ -70,7 +105,7 @@ export default function TeacherNotes({
         Math.min(35000, 3000 + textToSpeak.length * 85)
       );
     },
-    [builtIn, stopAll]
+    [activeSlideScript, stopAll]
   );
 
   useEffect(() => {
@@ -88,6 +123,15 @@ export default function TeacherNotes({
         setNotes(sectionNotes);
         if (ctrl) {
           setControls(ctrl);
+          const ov = ctrl.slideScripts?.[section];
+          const computedScript = defaultSlideScript
+            ? {
+                title: ov?.title?.trim() || defaultSlideScript.title,
+                text: ov?.text?.trim() || defaultSlideScript.text,
+                audioData: ov?.audioData || null,
+              }
+            : null;
+
           // استجابة لأمر المعلم المباشر لتشغيل أو إيقاف التعليق الصوتي على الشريحة
           if (ctrl.voiceCommandAt && ctrl.voiceCommandAt !== lastCmdAtRef.current) {
             lastCmdAtRef.current = ctrl.voiceCommandAt;
@@ -97,7 +141,7 @@ export default function TeacherNotes({
               ctrl.voiceCommand === "play" &&
               (ctrl.voiceCommandSection === section || isBoardSlide)
             ) {
-              playSlideCommentary(sectionNotes);
+              playSlideCommentary(sectionNotes, computedScript);
             }
           }
           // تشغيل تلقائي عند الانتقال للشريحة على السبورة إن فعّله المعلم
@@ -108,7 +152,7 @@ export default function TeacherNotes({
             autoPlayedSlideRef.current !== section
           ) {
             autoPlayedSlideRef.current = section;
-            playSlideCommentary(sectionNotes);
+            playSlideCommentary(sectionNotes, computedScript);
           }
         }
       } catch {}
@@ -119,7 +163,7 @@ export default function TeacherNotes({
       mounted = false;
       clearInterval(t);
     };
-  }, [section, isBoardSlide, playSlideCommentary, stopAll]);
+  }, [section, isBoardSlide, defaultSlideScript, playSlideCommentary, stopAll]);
 
   if (controls && !controls.slideVoiceShowBar) return null;
 
@@ -145,8 +189,8 @@ export default function TeacherNotes({
 
   return (
     <div className="space-y-3">
-      {/* شريط التعليق الصوتي الأساسي للشريحة */}
-      {builtIn && (
+      {/* شريط التعليق الصوتي الأساسي للشريحة (يدعم تعديل المعلم النصي والصوتي) */}
+      {activeSlideScript && (
         <div
           className={`rounded-3xl border-2 p-4 transition ${
             isBoardSlide
@@ -166,17 +210,32 @@ export default function TeacherNotes({
                 <Volume2 className="size-6" />
               </span>
               <div>
-                <p className="font-black">{builtIn.title}</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="font-black">{activeSlideScript.title}</p>
+                  {activeSlideScript.isCustomized && (
+                    <span className="rounded-full bg-amber-400 px-2.5 py-0.5 text-[11px] font-black text-amber-950">
+                      معدّل من المعلم ✨
+                    </span>
+                  )}
+                </div>
                 <p
                   className={`mt-0.5 text-sm leading-6 ${
                     isBoardSlide ? "text-emerald-100" : "text-emerald-900/80"
                   }`}
                 >
-                  {builtIn.text}
+                  {activeSlideScript.text}
                 </p>
+                {activeSlideScript.audioData && (
+                  <audio
+                    controls
+                    src={activeSlideScript.audioData}
+                    className="mt-2 h-9 max-w-xs"
+                  />
+                )}
               </div>
             </div>
             <button
+              type="button"
               onClick={() =>
                 playingKey === "slide-default" ? stopAll() : playSlideCommentary(notes)
               }
@@ -200,7 +259,7 @@ export default function TeacherNotes({
         </div>
       )}
 
-      {/* تعليقات المعلم المخصصة / المسجلة على هذه الشريحة */}
+      {/* تعليقات المعلم الإضافية / المسجلة على هذه الشريحة */}
       {notes.map((n) => {
         const key = `note-${n.id}`;
         const isPlaying = playingKey === key;
@@ -218,7 +277,7 @@ export default function TeacherNotes({
                 <MessageCircleHeart className="size-6" />
               </span>
               <div className="min-w-0 flex-1">
-                <p className="font-black">تعليق المعلم الصوتي: {n.title}</p>
+                <p className="font-black">ملاحظة المعلم الصوتية: {n.title}</p>
                 {n.body && (
                   <p
                     className={`mt-1 leading-7 ${
@@ -232,6 +291,7 @@ export default function TeacherNotes({
                   <div className="mt-3 flex flex-wrap items-center gap-3">
                     <audio controls src={n.audioData} className="h-10 max-w-xs" />
                     <button
+                      type="button"
                       onClick={() => toggleNoteSpeak(n)}
                       className="flex items-center gap-1.5 rounded-full bg-violet-600 px-4 py-2 text-xs font-black text-white hover:bg-violet-500"
                     >
@@ -242,6 +302,7 @@ export default function TeacherNotes({
                 ) : (
                   n.body && (
                     <button
+                      type="button"
                       onClick={() => toggleNoteSpeak(n)}
                       className="mt-3 flex items-center gap-2 rounded-full bg-violet-600 px-4 py-2 text-sm font-black text-white hover:bg-violet-500"
                     >

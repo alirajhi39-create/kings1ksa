@@ -159,6 +159,10 @@ export interface Controls {
   boardSection: string;
   slideVoiceAutoPlay: boolean;
   slideVoiceShowBar: boolean;
+  slideScripts?: Record<
+    string,
+    { title?: string; text?: string; audioData?: string | null }
+  > | null;
   voiceCommand: string;
   voiceCommandSection: string;
   voiceCommandAt: string;

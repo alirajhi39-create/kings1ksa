@@ -39,6 +39,8 @@ import {
   Copy,
   Share2,
   X,
+  Pencil,
+  Save,
 } from "lucide-react";
 import {
   BOARD_SECTIONS,
@@ -94,6 +96,10 @@ interface Controls {
   boardSection: string;
   slideVoiceAutoPlay: boolean;
   slideVoiceShowBar: boolean;
+  slideScripts?: Record<
+    string,
+    { title?: string; text?: string; audioData?: string | null }
+  > | null;
   voiceCommand: string;
   voiceCommandSection: string;
   voiceCommandAt: string;
@@ -153,12 +159,27 @@ export default function TeacherPage() {
   const [selectedStudentKey, setSelectedStudentKey] = useState<string | null>(null);
   const [originUrl, setOriginUrl] = useState("");
 
-  // نموذج التعليق الصوتي على الشرائح
+  // نافذة تعديل اسم الطالب وشعبته
+  const [editingStudent, setEditingStudent] = useState<{
+    oldName: string;
+    oldClass: string;
+    newName: string;
+    newClass: string;
+  } | null>(null);
+
+  // محرر التعديل الصوتي الأساسي لجميع الشرائح الثمان + الملاحظات الإضافية
   const [nSection, setNSection] = useState("intro");
+  const [slideTitleEdit, setSlideTitleEdit] = useState(
+    SLIDE_VOICE_SCRIPTS["intro"].title
+  );
+  const [slideTextEdit, setSlideTextEdit] = useState(SLIDE_VOICE_SCRIPTS["intro"].text);
+  const [slideAudioEdit, setSlideAudioEdit] = useState<string | null>(null);
+  const [recordingTarget, setRecordingTarget] = useState<"slide" | "note" | null>(null);
+
+  const [editingNoteId, setEditingNoteId] = useState<number | null>(null);
   const [nTitle, setNTitle] = useState("");
   const [nBody, setNBody] = useState("");
   const [nAudio, setNAudio] = useState<string | null>(null);
-  const [recording, setRecording] = useState(false);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
@@ -493,8 +514,8 @@ export default function TeacherPage() {
     return { students: students.length, avg, perClass, actStats };
   }, [students, attempts, board]);
 
-  // التسجيل الصوتي للمعلم
-  const startRec = async () => {
+  // التسجيل الصوتي للمعلم (سواء للتعليق الأساسي على الشريحة أو للملاحظة الإضافية)
+  const startRec = async (target: "slide" | "note") => {
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const rec = new MediaRecorder(stream);
@@ -504,22 +525,29 @@ export default function TeacherPage() {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: rec.mimeType || "audio/webm" });
         const reader = new FileReader();
-        reader.onload = () => setNAudio(String(reader.result));
+        reader.onload = () => {
+          const dataUrl = String(reader.result);
+          if (target === "slide") setSlideAudioEdit(dataUrl);
+          else setNAudio(dataUrl);
+        };
         reader.readAsDataURL(blob);
       };
       recorderRef.current = rec;
       rec.start();
-      setRecording(true);
+      setRecordingTarget(target);
     } catch {
       flash("تعذر الوصول للميكروفون — يمكنك كتابة التعليق أو رفع ملف صوتي جاهز");
     }
   };
   const stopRec = () => {
     recorderRef.current?.stop();
-    setRecording(false);
+    setRecordingTarget(null);
   };
 
-  const handleAudioFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleAudioFileUpload = (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: "slide" | "note"
+  ) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 3_500_000) {
@@ -527,8 +555,61 @@ export default function TeacherPage() {
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => setNAudio(String(reader.result));
+    reader.onload = () => {
+      const dataUrl = String(reader.result);
+      if (target === "slide") setSlideAudioEdit(dataUrl);
+      else setNAudio(dataUrl);
+    };
     reader.readAsDataURL(file);
+  };
+
+  // مزامنة محرر الشريحة عند تغيير الشريحة المختارة أو تحميل التعديلات من الخادم
+  const selectSlideForVoiceEdit = useCallback(
+    (sec: string, ctrlSource?: Controls | null) => {
+      setNSection(sec);
+      const def = SLIDE_VOICE_SCRIPTS[sec];
+      const ov = (ctrlSource ?? controls)?.slideScripts?.[sec];
+      setSlideTitleEdit(ov?.title?.trim() || def?.title || "");
+      setSlideTextEdit(ov?.text?.trim() || def?.text || "");
+      setSlideAudioEdit(ov?.audioData || null);
+    },
+    [controls]
+  );
+
+  // حفظ التعديل الصوتي الأساسي للشريحة المختارة
+  const saveSlidePrimaryVoice = async () => {
+    await updateControls(
+      {
+        updateSlideScript: {
+          section: nSection,
+          title: slideTitleEdit.trim(),
+          text: slideTextEdit.trim(),
+          audioData: slideAudioEdit,
+        },
+      },
+      `تم حفظ التعديل الصوتي لشريحة «${
+        BOARD_SECTIONS.find((s) => s.id === nSection)?.label || nSection
+      }» بنجاح!`
+    );
+  };
+
+  // استعادة التعليق الصوتي الافتراضي للشريحة
+  const resetSlidePrimaryVoice = async (sec: string) => {
+    const def = SLIDE_VOICE_SCRIPTS[sec];
+    if (def) {
+      setSlideTitleEdit(def.title);
+      setSlideTextEdit(def.text);
+      setSlideAudioEdit(null);
+    }
+    await updateControls(
+      {
+        updateSlideScript: {
+          section: sec,
+          reset: true,
+        },
+      },
+      "تمت استعادة التعليق الصوتي الافتراضي للشريحة"
+    );
   };
 
   const loadDefaultScriptToEditor = (sec: string) => {
@@ -541,6 +622,29 @@ export default function TeacherPage() {
 
   const saveNote = async () => {
     if (!nTitle.trim()) return;
+    if (editingNoteId !== null) {
+      const r = await fetch("/api/voice-notes", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: editingNoteId,
+          title: nTitle,
+          body: nBody,
+          targetSection: nSection,
+          audioData: nAudio,
+        }),
+      });
+      if (r.ok) {
+        setEditingNoteId(null);
+        setNTitle("");
+        setNBody("");
+        setNAudio(null);
+        flash("تم تحديث الملاحظة الصوتية بنجاح");
+        void load();
+      } else flash("حدث خطأ أثناء تحديث الملاحظة");
+      return;
+    }
+
     const r = await fetch("/api/voice-notes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -555,9 +659,74 @@ export default function TeacherPage() {
       setNTitle("");
       setNBody("");
       setNAudio(null);
-      flash("تم نشر التعليق الصوتي على الشريحة المحددة بنجاح");
+      flash("تم نشر الملاحظة الصوتية على الشريحة المحددة بنجاح");
       void load();
     } else flash("حدث خطأ أثناء حفظ التعليق");
+  };
+
+  // تعديل اسم الطالب وشعبته
+  const handleSaveStudentRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingStudent || editingStudent.newName.trim().length < 2) return;
+    playClick();
+    const r = await fetch("/api/students/login", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        oldName: editingStudent.oldName,
+        oldClass: editingStudent.oldClass,
+        newName: editingStudent.newName.trim(),
+        newClass: editingStudent.newClass,
+      }),
+    });
+    if (r.ok) {
+      playCorrect();
+      flash(
+        `تم تعديل اسم الطالب إلى «${editingStudent.newName.trim()}» (${editingStudent.newClass}) وتحديث جميع أنشطته ونتائجه`
+      );
+      if (selectedStudentKey === `${editingStudent.oldName}|${editingStudent.oldClass}`) {
+        setSelectedStudentKey(
+          `${editingStudent.newName.trim()}|${editingStudent.newClass}`
+        );
+      }
+      setEditingStudent(null);
+      await load();
+    } else {
+      playWrong();
+      flash("تعذر تعديل اسم الطالب");
+    }
+  };
+
+  // تصفير تقدم طالب معين أو حذفه بالكامل
+  const handleDeleteStudentProgress = async (
+    studentName: string,
+    classSection: string,
+    mode: "progress" | "student"
+  ) => {
+    const confirmMsg =
+      mode === "progress"
+        ? `هل تريد حذف وتصفير تقدم الطالب «${studentName}» (${classSection}) مع إبقاء اسمه مسجلاً؟`
+        : `هل تريد حذف الطالب «${studentName}» (${classSection}) وجميع درجاته ونتائجه نهائيًا؟`;
+    if (!confirm(confirmMsg)) return;
+    playClick();
+    const q = new URLSearchParams({
+      studentName,
+      classSection,
+      mode,
+    }).toString();
+    const r = await fetch(`/api/students/login?${q}`, { method: "DELETE" });
+    if (r.ok) {
+      playCorrect();
+      flash(
+        mode === "progress"
+          ? `تم تصفير وحذف تقدم الطالب «${studentName}» بنجاح`
+          : `تم حذف الطالب «${studentName}» وجميع سجلاته نهائيًا`
+      );
+      if (mode === "student" && selectedStudentKey === `${studentName}|${classSection}`) {
+        setSelectedStudentKey(null);
+      }
+      await load();
+    }
   };
 
   const toggleNote = async (n: VoiceNote) => {
@@ -602,7 +771,18 @@ export default function TeacherPage() {
     BOARD_SECTIONS.findIndex((s) => s.id === (controls?.boardSection || "intro"))
   );
   const currentSlideId = BOARD_SECTIONS[currentBoardIdx]?.id || "intro";
-  const currentSlideScript = SLIDE_VOICE_SCRIPTS[currentSlideId];
+  const currentSlideOverride = controls?.slideScripts?.[currentSlideId];
+  const currentSlideScript = SLIDE_VOICE_SCRIPTS[currentSlideId]
+    ? {
+        title:
+          currentSlideOverride?.title?.trim() ||
+          SLIDE_VOICE_SCRIPTS[currentSlideId].title,
+        text:
+          currentSlideOverride?.text?.trim() ||
+          SLIDE_VOICE_SCRIPTS[currentSlideId].text,
+        audioData: currentSlideOverride?.audioData || null,
+      }
+    : undefined;
   const compStatus = controls?.competitionStatus || "live";
   const activeQIdx = controls?.competitionQuestionIndex || 0;
 
@@ -895,7 +1075,7 @@ export default function TeacherPage() {
                   <th className="p-3">نسبة الإكمال</th>
                   <th className="p-3">الأداء والتقويم</th>
                   <th className="p-3">المسابقة</th>
-                  <th className="p-3">تفاصيل</th>
+                  <th className="p-3">إدارة الطالب (تعديل / حذف)</th>
                 </tr>
               </thead>
               <tbody>
@@ -981,17 +1161,58 @@ export default function TeacherPage() {
                       {s.compBest !== null ? `${s.compBest} نقطة` : "—"}
                     </td>
                     <td className="p-3">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSelectedStudentKey(s.key);
-                          playClick();
-                        }}
-                        className="rounded-xl bg-emerald-700 px-3 py-1.5 text-xs font-black text-white shadow hover:bg-emerald-600"
+                      <div
+                        className="flex flex-wrap items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        متابعة 🔍
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedStudentKey(s.key);
+                            playClick();
+                          }}
+                          title="تفاصيل الطالب"
+                          className="rounded-xl bg-emerald-700 px-2.5 py-1.5 text-xs font-black text-white shadow hover:bg-emerald-600"
+                        >
+                          تفاصيل
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingStudent({
+                              oldName: s.name,
+                              oldClass: s.cls,
+                              newName: s.name,
+                              newClass: s.cls,
+                            });
+                            playClick();
+                          }}
+                          title="تعديل اسم الطالب أو شعبته"
+                          className="flex items-center gap-1 rounded-xl bg-sky-100 px-2.5 py-1.5 text-xs font-black text-sky-900 hover:bg-sky-200"
+                        >
+                          <Pencil className="size-3.5" /> تعديل الاسم
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleDeleteStudentProgress(s.name, s.cls, "progress")
+                          }
+                          title="حذف وتصفير تقدم الطالب"
+                          className="flex items-center gap-1 rounded-xl bg-amber-100 px-2.5 py-1.5 text-xs font-black text-amber-900 hover:bg-amber-200"
+                        >
+                          <RotateCcw className="size-3.5" /> حذف التقدم
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleDeleteStudentProgress(s.name, s.cls, "student")
+                          }
+                          title="حذف الطالب نهائيًا"
+                          className="rounded-xl bg-rose-100 p-1.5 text-rose-700 hover:bg-rose-200"
+                        >
+                          <Trash2 className="size-4" />
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -1053,6 +1274,49 @@ export default function TeacherPage() {
                 </button>
               </div>
 
+              <div className="mt-3 flex flex-wrap gap-2 border-b pb-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditingStudent({
+                      oldName: selectedStudent.name,
+                      oldClass: selectedStudent.cls,
+                      newName: selectedStudent.name,
+                      newClass: selectedStudent.cls,
+                    })
+                  }
+                  className="flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-black text-white shadow hover:bg-sky-500"
+                >
+                  <Pencil className="size-4" /> تعديل اسم الطالب أو شعبته
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleDeleteStudentProgress(
+                      selectedStudent.name,
+                      selectedStudent.cls,
+                      "progress"
+                    )
+                  }
+                  className="flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-black text-amber-950 shadow hover:bg-amber-400"
+                >
+                  <RotateCcw className="size-4" /> حذف وتصفير تقدم الطالب
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void handleDeleteStudentProgress(
+                      selectedStudent.name,
+                      selectedStudent.cls,
+                      "student"
+                    )
+                  }
+                  className="flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-black text-white shadow hover:bg-rose-500"
+                >
+                  <Trash2 className="size-4" /> حذف الطالب نهائيًا
+                </button>
+              </div>
+
               <div className="mt-4 grid grid-cols-3 gap-2 text-center">
                 <div className="rounded-2xl bg-emerald-50 p-3">
                   <p className="text-2xl font-black text-emerald-800">
@@ -1108,6 +1372,88 @@ export default function TeacherPage() {
                 })}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* نافذة تعديل اسم الطالب وشعبته */}
+        {editingStudent && (
+          <div
+            className="no-print fixed inset-0 z-50 flex items-center justify-center bg-emerald-950/60 p-4 backdrop-blur-sm"
+            onClick={() => setEditingStudent(null)}
+          >
+            <form
+              onSubmit={handleSaveStudentRename}
+              onClick={(e) => e.stopPropagation()}
+              className="animate-pop w-full max-w-md rounded-3xl bg-white p-6 shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b pb-3">
+                <h3 className="flex items-center gap-2 text-lg font-black text-emerald-950">
+                  <Pencil className="size-5 text-sky-600" /> تعديل اسم الطالب وشعبته
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setEditingStudent(null)}
+                  className="rounded-full bg-slate-100 p-1.5"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              <p className="mt-2 text-xs font-bold text-slate-500">
+                سيتم تحديث اسم الطالب وشعبته تلقائيًا في سجل الدرس وجميع الأنشطة ونتائج
+                المسابقة والتقارير.
+              </p>
+
+              <label className="mt-4 block text-xs font-extrabold text-slate-700">
+                الاسم الجديد للطالب
+              </label>
+              <input
+                value={editingStudent.newName}
+                onChange={(e) =>
+                  setEditingStudent({ ...editingStudent, newName: e.target.value })
+                }
+                autoFocus
+                className="mt-1 w-full rounded-2xl border-2 border-slate-200 px-4 py-3 font-black text-emerald-950 outline-none focus:border-sky-500"
+              />
+
+              <label className="mt-4 block text-xs font-extrabold text-slate-700">
+                الشعبة الدراسية
+              </label>
+              <div className="mt-1 grid grid-cols-2 gap-2">
+                {CLASS_SECTIONS.map((c) => (
+                  <button
+                    type="button"
+                    key={c}
+                    onClick={() =>
+                      setEditingStudent({ ...editingStudent, newClass: c })
+                    }
+                    className={`rounded-2xl border-2 py-2.5 text-sm font-black ${
+                      editingStudent.newClass === c
+                        ? "border-emerald-600 bg-emerald-600 text-white"
+                        : "border-slate-200 bg-slate-50 text-slate-700"
+                    }`}
+                  >
+                    {c}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-5 flex gap-2">
+                <button
+                  type="submit"
+                  disabled={editingStudent.newName.trim().length < 2}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-700 py-3 font-black text-white shadow hover:bg-emerald-600 disabled:opacity-40"
+                >
+                  <Save className="size-4" /> حفظ التعديل
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingStudent(null)}
+                  className="rounded-2xl bg-slate-100 px-4 py-3 font-black text-slate-600"
+                >
+                  إلغاء
+                </button>
+              </div>
+            </form>
           </div>
         )}
 
@@ -1651,14 +1997,32 @@ export default function TeacherPage() {
                       <td className="p-3 text-sm font-bold">{e.durationSec} ث</td>
                       <td className="p-3 text-xs text-slate-500">{fmtDate(e.createdAt)}</td>
                       <td className="p-3">
-                        <button
-                          type="button"
-                          onClick={() => deleteCompEntry(e.id)}
-                          title="حذف النتيجة"
-                          className="rounded-full bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100"
-                        >
-                          <Trash2 className="size-4" />
-                        </button>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingStudent({
+                                oldName: e.studentName,
+                                oldClass: e.classSection,
+                                newName: e.studentName,
+                                newClass: e.classSection,
+                              });
+                              playClick();
+                            }}
+                            title="تعديل اسم الطالب"
+                            className="rounded-full bg-sky-50 p-1.5 text-sky-700 hover:bg-sky-100"
+                          >
+                            <Pencil className="size-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteCompEntry(e.id)}
+                            title="حذف النتيجة"
+                            className="rounded-full bg-rose-50 p-1.5 text-rose-600 hover:bg-rose-100"
+                          >
+                            <Trash2 className="size-4" />
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1734,24 +2098,30 @@ export default function TeacherPage() {
           <div className="mt-4 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             {BOARD_SECTIONS.map((s) => {
               const active = controls?.boardSection === s.id;
+              const isCustomized = !!controls?.slideScripts?.[s.id];
               return (
                 <button
                   type="button"
                   key={s.id}
                   onClick={() => {
-                    setNSection(s.id);
+                    selectSlideForVoiceEdit(s.id, controls);
                     void updateControls(
                       { boardSection: s.id },
-                      `تم عرض «${s.label}» على السبورة`
+                      `تم عرض «${s.label}» على السبورة وفتح محرر صوتها`
                     );
                   }}
-                  className={`rounded-2xl p-3 text-right text-sm font-black transition ${
+                  className={`flex items-center justify-between rounded-2xl p-3 text-right text-sm font-black transition ${
                     active
                       ? "bg-amber-400 text-amber-950 shadow-lg ring-2 ring-white"
                       : "bg-white/10 text-white hover:bg-white/20"
                   }`}
                 >
-                  {s.label}
+                  <span>{s.label}</span>
+                  {isCustomized && (
+                    <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] text-white">
+                      معدّل ✨
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -1906,136 +2276,279 @@ export default function TeacherPage() {
           </div>
         </section>
 
-        {/* تخصيص وتسجيل التعليق الصوتي على الشرائح */}
-        <div className="no-print mt-6 rounded-3xl bg-white p-5 shadow-lg sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* استوديو التعديل الصوتي المباشر على جميع الشرائح الثمان + الملاحظات الصوتية */}
+        <div className="no-print mt-6 rounded-3xl border-2 border-violet-200 bg-white p-5 shadow-xl sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
             <div>
-              <h2 className="flex items-center gap-2 text-xl font-black text-emerald-950">
-                <Mic className="size-6 text-violet-600" /> تخصيص وتسجيل التعليق الصوتي على
-                الشرائح
+              <h2 className="flex items-center gap-2 text-xl font-black text-emerald-950 sm:text-2xl">
+                <Mic className="size-6 text-violet-600" /> استوديو التعديل الصوتي المباشر
+                على جميع الشرائح الثمان
               </h2>
               <p className="text-sm font-bold text-slate-500">
-                اختر أي شريحة لتسجيل تعليق بصوتك أو كتابة شرح يُقرأ صوتيًا عليها في السبورة
-                والدرس
+                اختر أي شريحة من الشرائح الثمان لتعديل نصها الصوتي الأساسي أو تسجيل صوتك
+                عليها أو رفع ملف صوتي، أو إضافة ملاحظات صوتية إضافية
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => loadDefaultScriptToEditor(nSection)}
-              className="flex items-center gap-1.5 rounded-full bg-violet-100 px-4 py-2 text-xs font-black text-violet-900 hover:bg-violet-200"
-            >
-              <Sparkles className="size-4" /> نسخ النص الافتراضي للشريحة لتعديله
-            </button>
           </div>
 
-          <div className="mt-4 grid gap-4 lg:grid-cols-2">
-            <div>
-              <label className="block text-xs font-extrabold text-slate-600">
-                ١. اختر الشريحة المستهدفة
-              </label>
-              <select
-                value={nSection}
-                onChange={(e) => setNSection(e.target.value)}
-                className="mt-1 w-full rounded-2xl border-2 border-slate-200 bg-white px-3 py-2.5 font-black outline-none focus:border-violet-500"
-              >
-                {BOARD_SECTIONS.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+          {/* شريط اختيار الشريحة للتعديل الصوتي السريع */}
+          <div className="mt-4 flex flex-wrap gap-2">
+            {BOARD_SECTIONS.map((s) => {
+              const selected = nSection === s.id;
+              const customized = !!controls?.slideScripts?.[s.id];
+              return (
+                <button
+                  type="button"
+                  key={s.id}
+                  onClick={() => {
+                    playClick();
+                    selectSlideForVoiceEdit(s.id, controls);
+                  }}
+                  className={`flex items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-black transition ${
+                    selected
+                      ? "bg-violet-700 text-white shadow ring-2 ring-violet-300"
+                      : "bg-slate-100 text-slate-700 hover:bg-violet-50"
+                  }`}
+                >
+                  <Volume2 className="size-3.5" />
+                  <span>{s.label}</span>
+                  {customized && (
+                    <span className="rounded-full bg-amber-400 px-2 py-0.5 text-[10px] font-black text-amber-950">
+                      معدّل ✨
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
 
-              <label className="mt-3 block text-xs font-extrabold text-slate-600">
-                ٢. عنوان التعليق الصوتي على الشريحة
+          <div className="mt-5 grid gap-5 lg:grid-cols-2">
+            {/* ١) تعديل التعليق الصوتي الأساسي للشريحة المختارة */}
+            <div className="rounded-3xl border-2 border-emerald-200 bg-emerald-50/50 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-2 font-black text-emerald-950">
+                  <Volume2 className="size-5 text-emerald-700" /> أولًا: التعديل الصوتي
+                  الأساسي لـ «
+                  {BOARD_SECTIONS.find((s) => s.id === nSection)?.label || nSection}»
+                </p>
+                {controls?.slideScripts?.[nSection] && (
+                  <button
+                    type="button"
+                    onClick={() => void resetSlidePrimaryVoice(nSection)}
+                    className="flex items-center gap-1 rounded-full bg-white px-3 py-1 text-xs font-black text-rose-700 shadow-sm hover:bg-rose-50"
+                  >
+                    <RotateCcw className="size-3.5" /> استعادة الافتراضي
+                  </button>
+                )}
+              </div>
+              <p className="mt-1 text-xs font-bold text-slate-500">
+                أي تعديل هنا يُحفظ مباشرة كتعليق صوتي رئيسي لهذه الشريحة في صفحة الدرس
+                وشاشة السبورة الذكية.
+              </p>
+
+              <label className="mt-3 block text-xs font-extrabold text-emerald-950">
+                عنوان التعليق الصوتي للشريحة
               </label>
               <input
-                value={nTitle}
-                onChange={(e) => setNTitle(e.target.value)}
-                placeholder="مثال: تنبيه مهم حول إنجازات الملك سعود…"
-                className="mt-1 w-full rounded-2xl border-2 border-slate-200 px-4 py-2.5 font-bold outline-none focus:border-violet-500"
+                value={slideTitleEdit}
+                onChange={(e) => setSlideTitleEdit(e.target.value)}
+                className="mt-1 w-full rounded-2xl border-2 border-white bg-white px-4 py-2.5 font-black text-emerald-950 shadow-sm outline-none focus:border-emerald-500"
               />
 
-              <label className="mt-3 block text-xs font-extrabold text-slate-600">
-                ٣. نص التعليق الصوتي (يُقرأ آليًا بالعربية أو يرافق تسجيلك)
+              <label className="mt-3 block text-xs font-extrabold text-emerald-950">
+                نص التعليق الصوتي للشريحة (يُقرأ صوتيًا للطلاب وعلى السبورة)
               </label>
               <textarea
-                value={nBody}
-                onChange={(e) => setNBody(e.target.value)}
-                rows={3}
-                placeholder="اكتب الشرح هنا أو سجل بصوتك أدناه…"
-                className="mt-1 w-full rounded-2xl border-2 border-slate-200 px-4 py-2.5 font-bold outline-none focus:border-violet-500"
+                value={slideTextEdit}
+                onChange={(e) => setSlideTextEdit(e.target.value)}
+                rows={4}
+                className="mt-1 w-full rounded-2xl border-2 border-white bg-white px-4 py-2.5 font-bold leading-7 text-slate-800 shadow-sm outline-none focus:border-emerald-500"
               />
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                {!recording ? (
+                {recordingTarget !== "slide" ? (
                   <button
                     type="button"
-                    onClick={startRec}
-                    className="flex items-center gap-1.5 rounded-2xl bg-rose-600 px-4 py-2.5 text-sm font-black text-white shadow"
+                    onClick={() => void startRec("slide")}
+                    className="flex items-center gap-1.5 rounded-2xl bg-rose-600 px-3.5 py-2 text-xs font-black text-white shadow hover:bg-rose-500"
                   >
-                    <Mic className="size-4" /> تسجيل بصوتي من الميكروفون
+                    <Mic className="size-4" /> تسجيل بصوتي لهذه الشريحة
                   </button>
                 ) : (
                   <button
                     type="button"
                     onClick={stopRec}
-                    className="flex animate-pulse items-center gap-1.5 rounded-2xl bg-rose-800 px-4 py-2.5 text-sm font-black text-white"
+                    className="flex animate-pulse items-center gap-1.5 rounded-2xl bg-rose-800 px-3.5 py-2 text-xs font-black text-white"
                   >
                     <Square className="size-4" /> إيقاف التسجيل…
                   </button>
                 )}
-                <label className="flex cursor-pointer items-center gap-1.5 rounded-2xl bg-slate-100 px-4 py-2.5 text-sm font-black text-slate-700 hover:bg-slate-200">
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-2xl bg-white px-3.5 py-2 text-xs font-black text-slate-700 shadow-sm hover:bg-slate-100">
+                  <Upload className="size-4" /> رفع صوت للشريحة
+                  <input
+                    type="file"
+                    accept="audio/*"
+                    onChange={(e) => handleAudioFileUpload(e, "slide")}
+                    className="hidden"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() =>
+                    speakArabic(`${slideTitleEdit}. ${slideTextEdit}`)
+                  }
+                  className="flex items-center gap-1 rounded-2xl bg-emerald-100 px-3.5 py-2 text-xs font-black text-emerald-900"
+                >
+                  <Play className="size-3.5" /> معاينة الصوت الآن
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stopSpeaking()}
+                  className="rounded-2xl bg-white px-3 py-2 text-xs font-black text-slate-600 shadow-sm"
+                >
+                  إيقاف
+                </button>
+              </div>
+
+              {slideAudioEdit && (
+                <div className="mt-3 flex items-center gap-2 rounded-2xl bg-white p-2.5 shadow-sm">
+                  <audio controls src={slideAudioEdit} className="h-9 flex-1" />
+                  <button
+                    type="button"
+                    onClick={() => setSlideAudioEdit(null)}
+                    className="rounded-xl bg-rose-100 px-2.5 py-1.5 text-xs font-black text-rose-700"
+                  >
+                    حذف التسجيل
+                  </button>
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={() => void saveSlidePrimaryVoice()}
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 py-3 font-black text-white shadow hover:bg-emerald-600"
+              >
+                <Save className="size-4" /> حفظ التعديل الصوتي الأساسي لهذه الشريحة
+              </button>
+            </div>
+
+            {/* ٢) إضافة أو تعديل الملاحظات الصوتية الإضافية على الشرائح */}
+            <div className="rounded-3xl border-2 border-violet-200 bg-violet-50/40 p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-2 font-black text-violet-950">
+                  <Sparkles className="size-5 text-violet-600" /> ثانيًا:{" "}
+                  {editingNoteId !== null
+                    ? "تعديل الملاحظة الصوتية المختارة"
+                    : "إضافة ملاحظة صوتية إضافية على الشريحة"}
+                </p>
+                {editingNoteId !== null ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingNoteId(null);
+                      setNTitle("");
+                      setNBody("");
+                      setNAudio(null);
+                    }}
+                    className="rounded-full bg-white px-3 py-1 text-xs font-black text-slate-600"
+                  >
+                    إلغاء التعديل
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => loadDefaultScriptToEditor(nSection)}
+                    className="rounded-full bg-violet-100 px-3 py-1 text-xs font-black text-violet-800"
+                  >
+                    نسخ نص الشريحة
+                  </button>
+                )}
+              </div>
+
+              <label className="mt-3 block text-xs font-extrabold text-slate-600">
+                عنوان الملاحظة الصوتية
+              </label>
+              <input
+                value={nTitle}
+                onChange={(e) => setNTitle(e.target.value)}
+                placeholder="مثال: سؤال إثرائي للطلاب المتميزين…"
+                className="mt-1 w-full rounded-2xl border-2 border-white bg-white px-4 py-2.5 font-bold shadow-sm outline-none focus:border-violet-500"
+              />
+
+              <label className="mt-3 block text-xs font-extrabold text-slate-600">
+                نص الملاحظة الصوتية
+              </label>
+              <textarea
+                value={nBody}
+                onChange={(e) => setNBody(e.target.value)}
+                rows={2}
+                placeholder="اكتب الشرح الإضافي هنا أو سجل بصوتك…"
+                className="mt-1 w-full rounded-2xl border-2 border-white bg-white px-4 py-2.5 font-bold shadow-sm outline-none focus:border-violet-500"
+              />
+
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {recordingTarget !== "note" ? (
+                  <button
+                    type="button"
+                    onClick={() => void startRec("note")}
+                    className="flex items-center gap-1.5 rounded-2xl bg-rose-600 px-3.5 py-2 text-xs font-black text-white shadow"
+                  >
+                    <Mic className="size-4" /> تسجيل ملاحظة بصوتي
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={stopRec}
+                    className="flex animate-pulse items-center gap-1.5 rounded-2xl bg-rose-800 px-3.5 py-2 text-xs font-black text-white"
+                  >
+                    <Square className="size-4" /> إيقاف التسجيل…
+                  </button>
+                )}
+                <label className="flex cursor-pointer items-center gap-1.5 rounded-2xl bg-white px-3.5 py-2 text-xs font-black text-slate-700 shadow-sm hover:bg-slate-100">
                   <Upload className="size-4" /> رفع ملف صوتي
                   <input
                     type="file"
                     accept="audio/*"
-                    onChange={handleAudioFileUpload}
+                    onChange={(e) => handleAudioFileUpload(e, "note")}
                     className="hidden"
                   />
                 </label>
                 <button
                   type="button"
                   onClick={() => (nBody || nTitle) && speakArabic(`${nTitle}. ${nBody}`)}
-                  className="flex items-center gap-1.5 rounded-2xl bg-violet-100 px-4 py-2.5 text-sm font-black text-violet-800"
+                  className="flex items-center gap-1 rounded-2xl bg-violet-100 px-3.5 py-2 text-xs font-black text-violet-800"
                 >
-                  <Play className="size-4" /> معاينة القراءة
-                </button>
-                <button
-                  type="button"
-                  onClick={() => stopSpeaking()}
-                  className="rounded-2xl bg-slate-100 px-3 py-2.5 text-sm font-black text-slate-600"
-                >
-                  إيقاف
+                  <Play className="size-3.5" /> معاينة
                 </button>
               </div>
+
               {nAudio && (
-                <div className="mt-3 flex items-center gap-2">
-                  <audio controls src={nAudio} className="h-10 flex-1" />
+                <div className="mt-3 flex items-center gap-2 rounded-2xl bg-white p-2 shadow-sm">
+                  <audio controls src={nAudio} className="h-9 flex-1" />
                   <button
                     type="button"
                     onClick={() => setNAudio(null)}
-                    className="rounded-xl bg-rose-100 px-3 py-2 text-xs font-black text-rose-700"
+                    className="rounded-xl bg-rose-100 px-2.5 py-1.5 text-xs font-black text-rose-700"
                   >
-                    إزالة التسجيل
+                    إزالة
                   </button>
                 </div>
               )}
+
               <button
                 type="button"
-                onClick={saveNote}
+                onClick={() => void saveNote()}
                 disabled={!nTitle.trim()}
-                className="mt-3 w-full rounded-2xl bg-violet-600 py-3 font-black text-white shadow disabled:opacity-40"
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-violet-600 py-2.5 font-black text-white shadow disabled:opacity-40"
               >
-                حفظ ونشر التعليق الصوتي على الشريحة
+                <Save className="size-4" />{" "}
+                {editingNoteId !== null
+                  ? "حفظ تعديل الملاحظة الصوتية"
+                  : "نشر الملاحظة الصوتية على الشريحة"}
               </button>
-            </div>
 
-            {/* قائمة التعليقات الصوتية المضافة على الشرائح */}
-            <div>
-              <p className="text-xs font-extrabold text-slate-600">
-                التعليقات الصوتية المخصصة المنشورة على الشرائح ({notes.length})
-              </p>
-              <div className="mt-2 max-h-80 space-y-2 overflow-y-auto">
+              {/* قائمة الملاحظات الصوتية الإضافية مع إمكانية التعديل والحذف */}
+              <div className="mt-4 max-h-52 space-y-2 overflow-y-auto">
                 {notes.map((n) => {
                   const slideLabel =
                     BOARD_SECTIONS.find((s) => s.id === n.targetSection)?.label ||
@@ -2043,71 +2556,59 @@ export default function TeacherPage() {
                   return (
                     <div
                       key={n.id}
-                      className="flex items-center gap-2 rounded-2xl bg-[#fbfaf7] p-3 ring-1 ring-slate-100"
+                      className="flex items-center gap-2 rounded-2xl bg-white p-2.5 shadow-sm ring-1 ring-slate-100"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-black text-emerald-950">
+                        <p className="truncate text-xs font-black text-emerald-950">
                           {n.title}{" "}
-                          <span className="rounded-full bg-violet-100 px-2 py-0.5 text-xs text-violet-800">
+                          <span className="rounded-full bg-violet-100 px-2 py-0.5 text-[10px] text-violet-800">
                             {slideLabel}
-                          </span>{" "}
-                          {n.audioData && (
-                            <span className="rounded-full bg-rose-100 px-2 py-0.5 text-xs text-rose-700">
-                              تسجيل صوتي
-                            </span>
-                          )}
+                          </span>
                         </p>
-                        <p className="truncate text-sm text-slate-500">{n.body}</p>
+                        <p className="truncate text-xs text-slate-500">{n.body}</p>
                       </div>
                       <button
                         type="button"
-                        onClick={() =>
-                          updateControls(
-                            {
-                              boardSection: n.targetSection,
-                              voiceCommand: "play",
-                              voiceCommandSection: n.targetSection,
-                            },
-                            `تم عرض الشريحة وتشغيل التعليق الصوتي: ${n.title}`
-                          )
-                        }
-                        title="عرض الشريحة وتشغيل التعليق الآن"
-                        className="grid size-9 place-items-center rounded-full bg-amber-100 text-amber-800"
+                        onClick={() => {
+                          setEditingNoteId(n.id);
+                          setNSection(n.targetSection);
+                          setNTitle(n.title);
+                          setNBody(n.body);
+                          setNAudio(n.audioData);
+                          playClick();
+                        }}
+                        title="تعديل هذه الملاحظة الصوتية"
+                        className="grid size-8 place-items-center rounded-full bg-sky-100 text-sky-700"
                       >
-                        <Play className="size-4" />
+                        <Pencil className="size-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => toggleNote(n)}
-                        title={n.isPublished ? "إخفاء عن الشريحة" : "إظهار على الشريحة"}
-                        className={`grid size-9 place-items-center rounded-full ${
+                        title={n.isPublished ? "إخفاء" : "إظهار"}
+                        className={`grid size-8 place-items-center rounded-full ${
                           n.isPublished
                             ? "bg-emerald-100 text-emerald-700"
                             : "bg-slate-200 text-slate-500"
                         }`}
                       >
                         {n.isPublished ? (
-                          <Eye className="size-4" />
+                          <Eye className="size-3.5" />
                         ) : (
-                          <EyeOff className="size-4" />
+                          <EyeOff className="size-3.5" />
                         )}
                       </button>
                       <button
                         type="button"
                         onClick={() => deleteNote(n.id)}
-                        className="grid size-9 place-items-center rounded-full bg-rose-100 text-rose-600"
+                        title="حذف الملاحظة"
+                        className="grid size-8 place-items-center rounded-full bg-rose-100 text-rose-600"
                       >
-                        <Trash2 className="size-4" />
+                        <Trash2 className="size-3.5" />
                       </button>
                     </div>
                   );
                 })}
-                {notes.length === 0 && (
-                  <p className="rounded-2xl bg-slate-50 p-5 text-center text-sm font-bold text-slate-400">
-                    التعليقات الصوتية الافتراضية مفعّلة على جميع الشرائح الثمان — يمكنك
-                    إضافة تعليقك الصوتي أو تسجيل صوتك لأي شريحة من النموذج المجاور.
-                  </p>
-                )}
               </div>
             </div>
           </div>
